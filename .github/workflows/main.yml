@@ -4,11 +4,23 @@ name: Build webOS IPK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, diagnostic/stream-stage-logs]
 
 jobs:
   build-webos:
+    name: Build webOS IPK (${{ matrix.name }})
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Release
+            sb_extra_cflags: "-Wformat=2"
+            artifact: stremio-origin-ipk-release
+          - name: Diagnostic
+            sb_extra_cflags: "-DSB_DIAG=1 -Wformat=2"
+            artifact: stremio-origin-ipk-diagnostic
 
     env:
       ORIGIN_BUILD: ${{ github.workspace }}/../origin-build
@@ -134,10 +146,10 @@ jobs:
           npm install -g @webosose/ares-cli
 
       # 7. Build webOS application
-      - name: Build app (webos)
+      - name: Build app (webos) - ${{ matrix.name }}
         env:
           ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
-          SB_EXTRA_CFLAGS: "-DSB_DIAG=1"
+          SB_EXTRA_CFLAGS: ${{ matrix.sb_extra_cflags }}
         run: |
           chmod +x tools/build.sh
 
@@ -146,17 +158,22 @@ jobs:
 
           echo "Using SDK: $SDK"
 
+          echo "Build configuration: ${{ matrix.name }}"
+          echo "SB_EXTRA_CFLAGS=$SB_EXTRA_CFLAGS"
+
           APPID=tv.stremioorigin.app tools/build.sh webos
 
       # 8. Package IPK
-      - name: Package IPK
+      - name: Package IPK - ${{ matrix.name }}
         env:
           ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
-          SB_EXTRA_CFLAGS: "-DSB_DIAG=1"
+          SB_EXTRA_CFLAGS: ${{ matrix.sb_extra_cflags }}
         run: |
           chmod +x tools/package.sh
 
           echo "Packaging webOS application..."
+          echo "Build configuration: ${{ matrix.name }}"
+          echo "SB_EXTRA_CFLAGS=$SB_EXTRA_CFLAGS"
 
           tools/package.sh
 
@@ -165,9 +182,9 @@ jobs:
           ls -lah dist/
 
       # 9. Upload IPK artifact
-      - name: Upload IPK artifact
+      - name: Upload IPK artifact - ${{ matrix.name }}
         uses: actions/upload-artifact@v4
         with:
-          name: stremio-origin-ipk-diagnostic
+          name: ${{ matrix.artifact }}
           path: dist/*.ipk
           if-no-files-found: error

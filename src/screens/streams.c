@@ -79,19 +79,101 @@ static void rebuild(void) {
       snprintf(S.bestSum, sizeof S.bestSum, "%s", r.sum); } }
   for (int i = 0; i < n; i++) { if (nw[i] == 0) { /* kept rows keep their fade */ int k = -1; for (int j = 0; j < S.n; j++) if (S.items[j] == S.items[i] && S.kind[j] == S.kind[i]) { k = j; break; } S.nwAt[i] = k >= 0 ? S.nwAt[k] : 0; } else S.nwAt[i] = nw[i]; }
   S.n = n; S.nseen = 0; for (int i = 0; i < n && S.nseen < MAXITEMS; i++) S.seen[S.nseen++] = S.items[i];
+#if defined(SB_DIAG)
+  {
+    int diag_stored = 0, diag_rendered_plain = 0, diag_rendered_best = 0, diag_rendered_resume = 0, diag_total_recomputed = 0;
+    for (int g = 0; g < S.ng; g++) { diag_stored += S.groups[g].n; if (!S.groups[g].resume) diag_total_recomputed += S.groups[g].n; }
+    for (int i = 0; i < S.n; i++) { if (S.kind[i] == R_BEST) diag_rendered_best++; else if (S.kind[i] == R_RESUME) diag_rendered_resume++; else diag_rendered_plain++; }
+    fprintf(stderr, "[diag/rebuild] filter=%d total=%d total_recomputed=%d stored=%d n=%d rendered=%d rendered_plain=%d rendered_best=%d rendered_resume=%d rendered_sources=%d groups=%d pend=%d asked=%d loading=%d PER_ADDON=%d PER_ALL=%d STORE_MAX=%d MAXITEMS=%d MAXG=%d\n",
+      S.filter, S.total, diag_total_recomputed, diag_stored, S.n, S.n, diag_rendered_plain, diag_rendered_best, diag_rendered_resume, diag_rendered_plain + diag_rendered_best + diag_rendered_resume, S.ng, S.pend, S.asked, S.loading, PER_ADDON, PER_ALL, STORE_MAX, MAXITEMS, MAXG);
+    for (int g = 0; g < S.ng; g++) {
+      const char *diag_name = S.groups[g].name[0] ? S.groups[g].name : "Addon"; int diag_g_n = S.groups[g].n; int diag_lim = S.filter >= 0 || diag_g_n < PER_ALL ? diag_g_n : PER_ALL;
+      fprintf(stderr, "[diag/rebuild] group=%d addon=%s stored=%d lim=%d resume=%d\n", g, diag_name, diag_g_n, diag_lim, S.groups[g].resume);
+    }
+    {
+      int diag_n = 0;
+      for (int g = 0; g < S.ng; g++) { int diag_g_n = S.groups[g].n; const char *diag_name = S.groups[g].name[0] ? S.groups[g].name : "Addon";
+        if (!diag_g_n) { fprintf(stderr, "[diag/streams] skip stage=rebuild scope=group group=%d addon=%s reason=empty count=0\n", g, diag_name); continue; }
+        if (S.filter >= 0 && g != S.filter) { for (int i = 0; i < diag_g_n; i++) fprintf(stderr, "[diag/streams] skip stage=rebuild group=%d addon=%s idx=%d reason=filter\n", g, diag_name, i); continue; }
+        if (diag_n >= MAXITEMS - 1) { for (int i = 0; i < diag_g_n; i++) fprintf(stderr, "[diag/streams] skip stage=rebuild group=%d addon=%s idx=%d reason=MAXITEMS\n", g, diag_name, i); continue; }
+        int diag_lim = S.filter >= 0 || diag_g_n < PER_ALL ? diag_g_n : PER_ALL; int i = 0;
+        for (i = 0; i < diag_lim && diag_n < MAXITEMS - 1; i++) diag_n++;
+        for (int j = i; j < diag_g_n; j++) { const char *diag_reason = j < diag_lim ? "MAXITEMS" : S.filter < 0 ? "PER_ALL" : "other";
+          fprintf(stderr, "[diag/streams] skip stage=rebuild group=%d addon=%s idx=%d reason=%s\n", g, diag_name, j, diag_reason); }
+      }
+    }
+  }
+#endif
   int k = -1; if (sel) for (int i = 0; i < S.n; i++) if (S.items[i] == sel && S.kind[i] == selKind) k = i;
   S.idx = k >= 0 ? k : (S.idx < S.n ? S.idx : (S.n ? S.n - 1 : 0)); S.laid = 0;
 }
 static void add(const Stream *arr, int n, int gIdx, const char *gName, int resume) {
-  if (gIdx >= MAXG) return; Group *g = &S.groups[gIdx]; if (gIdx >= S.ng) S.ng = gIdx + 1; if (!g->name[0]) snprintf(g->name, sizeof g->name, "%s", gName ? gName : T("Addon")); g->resume = resume;
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/add] stage=enter addon=%s incoming=%d idx=%d resume=%d total=%d n=%d MAXG=%d\n", gName ? gName : "Addon", n, gIdx, resume, S.total, S.n, MAXG);
+#endif
+  if (gIdx >= MAXG) {
+#if defined(SB_DIAG)
+    for (int i = 0; i < n; i++) fprintf(stderr, "[diag/streams] skip stage=add addon=%s idx=%d reason=MAXG name=%s\n", gName ? gName : "Addon", i, arr[i].name);
+#endif
+    return; }
+  Group *g = &S.groups[gIdx]; if (gIdx >= S.ng) S.ng = gIdx + 1; if (!g->name[0]) snprintf(g->name, sizeof g->name, "%s", gName ? gName : T("Addon")); g->resume = resume;
+#if defined(SB_DIAG)
+  int diag_before = g->n;
+#endif
   int kept = 0; for (int i = 0; i < S.ng; i++) kept += S.groups[i].n;
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/add] %s: incoming=%d, idx=%d, kept_before=%d, per_addon_before=%d\n", gName ? gName : "Addon", n, gIdx, kept, diag_before);
+#endif
   int k = n < PER_ADDON - g->n ? n : PER_ADDON - g->n; if (k > STORE_MAX - kept) k = STORE_MAX - kept; if (k > 0) { g->items = realloc(g->items, (g->n + k) * sizeof *g->items); memcpy(g->items + g->n, arr, k * sizeof *arr); g->n += k; }
+#if defined(SB_DIAG)
+  int diag_k_per = n < PER_ADDON - diag_before ? n : PER_ADDON - diag_before; int diag_copy = k > 0 ? k : 0; int diag_k_per_pos = diag_k_per > 0 ? diag_k_per : 0;
+  fprintf(stderr, "[diag/add] %s: after_add g[%d].n=%d, incoming=%d, k=%d, k_copy=%d, skipped=%d, PER_ADDON_room=%d, STORE_MAX_room=%d, k_per=%d\n", gName ? gName : "Addon", gIdx, g->n, n, k, diag_copy, n - diag_copy, PER_ADDON - diag_before, STORE_MAX - kept, diag_k_per);
+  for (int i = diag_copy; i < n; i++) { const char *diag_reason = i < diag_k_per_pos ? "STORE_MAX" : "PER_ADDON";
+      fprintf(stderr, "[diag/streams] skip stage=add addon=%s idx=%d reason=%s name=%s k_per=%d k_copy=%d\n", gName ? gName : "Addon", i, diag_reason, arr[i].name, diag_k_per_pos, diag_copy); }
+#endif
   count_redo();
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/add] %s: S.total=%d S.n=%d group_n=%d\n", gName ? gName : "Addon", S.total, S.n, g->n);
+#endif
   if (S.open) { render_chips(); rebuild(); }
 }
-static void on_part(StreamGroup *g, int gi, void *ud) { if ((unsigned)(uintptr_t)ud == S.tok) add(g->items, g->n, gi + 1, g->name, 0); free(g->items); } /* the part is ours: add() keeps copies */
-static void on_any(int pending, int count, void *ud) { if ((unsigned)(uintptr_t)ud != S.tok) return; S.pend = pending; S.asked = count; } /* (with it, an addon's answer is read whole, not its first 40: add() keeps PER_ADDON) */
-static void on_done(int total, void *ud) { (void)total; if ((unsigned)(uintptr_t)ud != S.tok) return; S.loading = 0; if (S.open) rebuild(); }
+static void on_part(StreamGroup *g, int gi, void *ud) {
+#if defined(SB_DIAG)
+  int diag_match = (unsigned)(uintptr_t)ud == S.tok;
+  fprintf(stderr, "[diag/streams] on_part incoming=%d addon=%s group=%d add_group=%d token_match=%d parsed_incoming=%d\n", g->n, g->name, gi, gi + 1, diag_match, g->n);
+#endif
+  if ((unsigned)(uintptr_t)ud == S.tok) { add(g->items, g->n, gi + 1, g->name, 0); }
+#if defined(SB_DIAG)
+  else fprintf(stderr, "[diag/streams] skipped stage=on_part addon=%s count=%d reason=token_mismatch\n", g->name, g->n);
+#endif
+  free(g->items); } /* the part is ours: add() keeps copies */
+static void on_any(int pending, int count, void *ud) {
+  if ((unsigned)(uintptr_t)ud != S.tok) {
+#if defined(SB_DIAG)
+    fprintf(stderr, "[diag/streams] on_any skipped reason=token_mismatch pending=%d count=%d\n", pending, count);
+#endif
+    return; }
+  S.pend = pending; S.asked = count;
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/streams] on_any pending=%d count=%d total=%d n=%d loading=%d\n", pending, count, S.total, S.n, S.loading);
+#endif
+} /* (with it, an addon's answer is read whole, not its first 40: add() keeps PER_ADDON) */
+static void on_done(int total, void *ud) {
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/streams] on_done enter incoming_total=%d S.total=%d S.n=%d token_match=%d\n", total, S.total, S.n, (unsigned)(uintptr_t)ud == S.tok);
+#else
+  (void)total;
+#endif
+  if ((unsigned)(uintptr_t)ud != S.tok) {
+#if defined(SB_DIAG)
+    fprintf(stderr, "[diag/streams] on_done skipped reason=token_mismatch incoming_total=%d\n", total);
+#endif
+    return; }
+  S.loading = 0;
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/streams] on_done accepted incoming_total=%d S.total=%d S.n=%d S.open=%d\n", total, S.total, S.n, S.open);
+#endif
+  if (S.open) rebuild(); }
 static int key(int k);
 static void tick(float dt);
 static void draw(void);
@@ -251,7 +333,11 @@ static void spinner(float cx, float cy) {
   gfx_ring(cx - 10, cy - 10, 20, 20, 10, 3, acc_a(0.25f)); float ph = (float)fmod(app_now() / 0.8, 1) * 6.2832f;
   for (int i = 0; i < 7; i++) { float an = ph - 2.36f + i * 0.26f; gfx_circle(cx + cosf(an) * 8.5f, cy + sinf(an) * 8.5f, 1.5f, ACC2); }
 }
-static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) { int g = S.chips[i]; if (g < 0) { snprintf(lbl, lc, "%s", T("All")); snprintf(cnt, cc, "%d", count()); } else { snprintf(lbl, lc, "%s", S.groups[g].name); snprintf(cnt, cc, "%d", S.groups[g].n); } }
+static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) { int g = S.chips[i]; if (g < 0) { snprintf(lbl, lc, "%s", T("All")); snprintf(cnt, cc, "%d", count());
+#if defined(SB_DIAG)
+    fprintf(stderr, "[diag/streams] chip All displayed_count=%s count()=%d S.total=%d S.n=%d S.filter=%d cached=%d\n", cnt, count(), S.total, S.n, S.filter, S.chipsLaid);
+#endif
+  } else { snprintf(lbl, lc, "%s", S.groups[g].name); snprintf(cnt, cc, "%d", S.groups[g].n); } }
 static void draw_chip_row(float x0, float y, int rtl) {
   float x = 0; float xs[MAXG + 1], *ws = S.chW;
   if (!S.chipsLaid || S.chLg != i18n_gen()) { S.chipsLaid = 1; S.chLg = i18n_gen();
@@ -314,6 +400,9 @@ static void draw_info(float x0, int rtl) {
 }
 static void draw(void) {
   float a = S.closing ? S.out.v : S.open ? S.op.v : 0; if (a <= 0.001f) return;
+#if defined(SB_DIAG)
+  int diag_drawn = 0, diag_culled_above = 0, diag_culled_below = 0, diag_hit_start = hit_count();
+#endif
   layout(); /* (the rows' words are made there; normally the tick already did) */
   int rtl = app_rtl(); float sx = sheet_x(), dx = S.x.v * (rtl ? -1 : 1);
   gfx_opacity_push(a); gfx_offset_push(dx, 0);
@@ -359,12 +448,24 @@ static void draw(void) {
     gfx_rrect(x0, iy + rdy, LW, ih, 18, WHITE_A((int)(14 * fa + .5f))); }
   if (S.zone == 0 && S.n) { float pdy, pa = row_in(S.idx, S.idx - vis0, now, &pdy); /* the highlight comes in with its row */
     gfx_opacity_push(pa * (1 - S.infoK.v)); gfx_offset_push(x0 + nudge_x(&S.nudge), nudge_y(&S.nudge) + pdy); fpill_draw(&S.pill, 18, 0.97f); gfx_offset_pop(); gfx_opacity_pop(); } /* the rows' own radius */
-  for (int i = 0; i < S.n; i++) { float iy = S.itemY[i], ih = S.itemH[i]; if (iy > bot) break; if (iy + ih < top && (S.headY[i] < 0 || S.headY[i] + head_h() < top)) continue;
+  for (int i = 0; i < S.n; i++) { float iy = S.itemY[i], ih = S.itemH[i]; if (iy > bot) {
+#if defined(SB_DIAG)
+      diag_culled_below = S.n - i;
+#endif
+      break; }
+    if (iy + ih < top && (S.headY[i] < 0 || S.headY[i] + head_h() < top)) {
+#if defined(SB_DIAG)
+      diag_culled_above++;
+#endif
+      continue; }
     int g = S.itemGroup[i]; float rdy, fa = row_in(i, i - vis0, now, &rdy);
     if (fa < 1) gfx_opacity_push(fa); if (rdy > 0.01f) gfx_offset_push(0, rdy);
     if (S.headY[i] >= 0) text_draw(S.groups[g].name, rtl ? lx - 22 : lx + 22, S.headY[i] + 26, 24, 600, WHITE_A(184), 0, LW - 44, al);
     int f = S.zone == 0 && i == S.idx; float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
     hit_add(x0, iy, LW, ih, item_focus, item_act, i, 0);
+#if defined(SB_DIAG)
+    diag_drawn++;
+#endif
     const char *nm = S.nm[i]; const char *ds = row_desc(i); int ico = S.kind[i] != R_PLAIN;
     float tx = rtl ? lx - 24 + nx : x0 + 24 + nx, ty = iy + 18 + ny; uint32_t nc = f ? ACC_FG : ACC3;
     if (ico) { icon_draw("play", rtl ? tx - ICO : tx, ty + (NM_LH - ICO) / 2 + 1, ICO, nc); tx += rtl ? -(ICO + 10) : ICO + 10; }
@@ -378,5 +479,10 @@ static void draw(void) {
   gfx_offset_pop(); gfx_clip_pop();
   if (S.infoK.v > 0.001f && S.infoS) draw_info(x0, rtl);
   gfx_offset_pop(); gfx_opacity_pop();
+#if defined(SB_DIAG)
+  int diag_stored = 0; for (int g = 0; g < S.ng; g++) diag_stored += S.groups[g].n;
+  fprintf(stderr, "[diag/streams] draw rendered_this_frame=%d rendered_list=%d rendered=%d total=%d stored=%d filter=%d culled_above=%d culled_below=%d scroll=%.3f top=%.3f bot=%.3f hit_delta=%d hit_count=%d\n",
+    diag_drawn, S.n, S.n, S.total, diag_stored, S.filter, diag_culled_above, diag_culled_below, (double)S.listY.v, (double)top, (double)bot, hit_count() - diag_hit_start, hit_count());
+#endif
 }
 /* movie streams minimised (opened, then closed with Left/Back): hint how to bring them back */

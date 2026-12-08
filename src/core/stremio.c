@@ -1072,16 +1072,33 @@ static int magnet_url(const char *m, char *out, size_t cap) {
 int sb_magnet_url(const char *m, char *out, size_t cap) { return magnet_url(m, out, cap); }
 /* one stream object as the app keeps it; 0 when it has nothing to play or open */
 static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
-  memset(o, 0, sizeof *o); if (!cJSON_IsObject(s)) return 0;
+  memset(o, 0, sizeof *o); if (!cJSON_IsObject(s)) {
+#if defined(SB_DIAG)
+    fprintf(stderr, "[diag/streams] skip stage=stream_parse addon=%s reason=not_object json_type=%d\n", addon, s ? (int)s->type : -1);
+#endif
+    return 0; }
   const char *url = js_str(s, "url", NULL), *yt = js_str(s, "ytId", NULL), *ih = js_str(s, "infoHash", NULL), *ext = js_str(s, "externalUrl", NULL);
-  if (url && !strncmp(url, "magnet:", 7)) { if (!magnet_url(url, o->url, sizeof o->url)) return 0; o->p2p = 1; }
-  else if (url && *url) { if (strlen(url) >= sizeof o->url) { fprintf(stderr, "[streams] %s: a %u-byte address is too long to keep, left out\n", addon, (unsigned)strlen(url)); return 0; } copy_str(o->url, sizeof o->url, url); } /* cut short it would only ever 404 */
+  if (url && !strncmp(url, "magnet:", 7)) { if (!magnet_url(url, o->url, sizeof o->url)) {
+#if defined(SB_DIAG)
+    fprintf(stderr, "[diag/streams] skip stage=stream_parse addon=%s reason=magnet_invalid name=%s\n", addon, js_str(s, "name", ""));
+#endif
+    return 0; } o->p2p = 1; }
+  else if (url && *url) { if (strlen(url) >= sizeof o->url) {
+#if defined(SB_DIAG)
+    fprintf(stderr, "[diag/streams] skip stage=stream_parse addon=%s reason=url_too_long name=%s url_len=%u cap=%u\n", addon, js_str(s, "name", ""), (unsigned)strlen(url), (unsigned)sizeof o->url);
+#endif
+    fprintf(stderr, "[streams] %s: a %u-byte address is too long to keep, left out\n", addon, (unsigned)strlen(url)); return 0; } copy_str(o->url, sizeof o->url, url); } /* cut short it would only ever 404 */
   else if (yt && *yt) snprintf(o->url, sizeof o->url, "ytid:%s", yt); /* played through the trailers' YouTube path */
   else if (ih && *ih) { const cJSON *fi = cJSON_GetObjectItemCaseSensitive(s, "fileIdx"); int o2 = cJSON_IsNumber(fi) ? snprintf(o->url, sizeof o->url, "p2p://%s/%d?", ih, (int)fi->valuedouble) : snprintf(o->url, sizeof o->url, "p2p://%s/?", ih);
     const cJSON *src = js_arr(s, "sources"), *t; int nt = 0; if (src) cJSON_ArrayForEach(t, src) { if (nt >= 12 || !cJSON_IsString(t)) continue; if (!strncmp(t->valuestring, "tracker:", 8)) { char e[512]; urlenc(t->valuestring + 8, e, sizeof e); o2 += snprintf(o->url + o2, sizeof o->url - o2, "%str=%s", nt ? "&" : "", e); nt++; } }
     o->p2p = 1; }
   else if (ext && *ext) copy_str(o->ext, sizeof o->ext, ext); /* a web page (or a stremio:// link): another device opens it */
-  else return 0;
+  else {
+#if defined(SB_DIAG)
+    fprintf(stderr, "[diag/streams] skip stage=stream_parse addon=%s reason=no_url_ytId_infoHash_externalUrl name=%s url_present=%d url_nonempty=%d ytId_present=%d ytId_nonempty=%d infoHash_present=%d infoHash_nonempty=%d externalUrl_present=%d externalUrl_nonempty=%d\n",
+      addon, js_str(s, "name", ""), url ? 1 : 0, url && *url ? 1 : 0, yt ? 1 : 0, yt && *yt ? 1 : 0, ih ? 1 : 0, ih && *ih ? 1 : 0, ext ? 1 : 0, ext && *ext ? 1 : 0);
+#endif
+    return 0; }
   copy_str(o->addon, sizeof o->addon, addon); copy_str(o->name, sizeof o->name, js_str(s, "name", "")); copy_str(o->title, sizeof o->title, js_str(s, "description", js_str(s, "title", "")));
   const cJSON *bh = js_obj(s, "behaviorHints"); copy_str(o->filename, sizeof o->filename, js_str(bh, "filename", "")); copy_str(o->binge, sizeof o->binge, js_str(bh, "bingeGroup", ""));
   o->notWeb = js_bool(bh, "notWebReady", 0); o->size = js_numstr(bh, "videoSize", 0); copy_str(o->hash, sizeof o->hash, js_str(bh, "videoHash", ""));
@@ -1101,13 +1118,36 @@ static unsigned streamTok;
 static void streams_answer(StreamPart *p, const cJSON *arr) {
   StreamReq *r = p->req; const cJSON *s;
   StreamGroup g; copy_str(g.name, sizeof g.name, p->name); int na = arr ? cJSON_GetArraySize(arr) : 0; if (!r->ans && na > 40) na = 40; /* the best-stream pick reads all of them, as the web does: a 4K-first addon lists its 1080p files late */
+#if defined(SB_DIAG)
+  int diag_raw_n = arr ? cJSON_GetArraySize(arr) : 0, diag_attempted = 0, diag_arr_present = arr ? 1 : 0;
+#endif
   g.items = calloc(na ? na : 1, sizeof(Stream)); g.n = 0;
-  if (arr) cJSON_ArrayForEach(s, arr) { if (g.n >= na) break; if (stream_parse(&g.items[g.n], s, p->name)) g.n++; }
+  if (arr) cJSON_ArrayForEach(s, arr) {
+    if (g.n >= na) {
+#if defined(SB_DIAG)
+      fprintf(stderr, "[diag/streams] skip stage=streams_answer addon=%s reason=na_cap attempted=%d raw=%d na=%d\n", p->name, diag_attempted, diag_raw_n, na);
+#endif
+      break; }
+#if defined(SB_DIAG)
+    diag_attempted++;
+#endif
+    if (stream_parse(&g.items[g.n], s, p->name)) g.n++; }
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/streams_answer] %s: raw=%d, parsed=%d, rejected=%d, limit_applied=%s, r->ans=%s, final_na=%d, arr_present=%d, attempted=%d, skipped_due_na_cap=%d, total_so_far=%d\n",
+    p->name, diag_raw_n, g.n, diag_attempted - g.n, (!r->ans && diag_raw_n > 40) ? "yes" : "no", r->ans ? "yes" : "no", na, diag_arr_present, diag_attempted, diag_raw_n - diag_attempted, r->total + g.n);
+  if (diag_raw_n - diag_attempted > 0) fprintf(stderr, "[diag/streams] skipped stage=streams_answer addon=%s count=%d reason=na_cap\n", p->name, diag_raw_n - diag_attempted);
+  if (diag_attempted - g.n > 0) fprintf(stderr, "[diag/streams] skipped stage=streams_answer addon=%s count=%d reason=stream_parse_rejected\n", p->name, diag_attempted - g.n);
+  if (g.n == 0) fprintf(stderr, "[diag/streams] skipped stage=streams_answer addon=%s count=%d reason=%s\n", p->name, diag_raw_n, diag_raw_n ? "all_attempted_rejected_or_na_cap" : diag_arr_present ? "empty_streams_array" : "no_streams_array");
+#endif
   r->total += g.n; if (g.n) r->part(&g, p->idx, r->ud); else free(g.items);
 }
 static void stream_part_done(StreamPart *p) {
   StreamReq *r = p->req;
-  --r->pending; if (!r->cancelled && r->ans) r->ans(r->pending, r->count, r->ud);
+  --r->pending;
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/streams] stream_part_done addon=%s pending=%d count=%d total=%d cancelled=%d has_ans=%d has_part=%d\n", p->name, r->pending, r->count, r->total, r->cancelled, r->ans ? 1 : 0, r->part ? 1 : 0);
+#endif
+  if (!r->cancelled && r->ans) r->ans(r->pending, r->count, r->ud);
   if (r->pending <= 0) { if (!r->cancelled) r->done(r->total, r->ud); cJSON_Delete(r->own); free(r); }
   free(p);
 }
@@ -1116,9 +1156,20 @@ static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
   if (!r->cancelled) { cJSON *j = st >= 200 && st < 300 ? net_json(b) : NULL;
     unsigned ms = p->at ? (unsigned)(SDL_GetTicks() - p->at) : 0;
     int ok2 = st >= 200 && st < 300;
-    if (!ok2 || !j) { if (st > 0 && !ok2) fprintf(stderr, "[addon] streams from %s: HTTP error %d (%u ms)\n", p->name, st, ms); else fprintf(stderr, "[addon] streams from %s: %s (%u ms)\n", p->name, ok2 ? "not JSON" : "no answer", ms); }
-    else { const cJSON *a = js_arr(j, "streams"); fprintf(stderr, "[addon] streams from %s: %d (%u ms)\n", p->name, a ? cJSON_GetArraySize(a) : 0, ms); if (r->keep && a) kept_put(r->vid, p->idx, a); } /* (every answer, an empty one too: which addon gave what, how fast) */ /* (the code says why: refused, not found, the server's own failure) */
+    if (!ok2 || !j) { if (st > 0 && !ok2) fprintf(stderr, "[addon] streams from %s: HTTP error %d (%u ms)\n", p->name, st, ms); else fprintf(stderr, "[addon] streams from %s: %s (%u ms)\n", p->name, ok2 ? "not JSON" : "no answer", ms);
+#if defined(SB_DIAG)
+      fprintf(stderr, "[diag/streams] on_streams addon=%s outcome=rejected reason=%s http_status=%d ok2=%d json=%d body_bytes=%u\n", p->name, !ok2 ? (st > 0 ? "http_error" : st == -1 ? "cancelled" : "no_answer") : "not_json", st, ok2, j ? 1 : 0, (unsigned)n);
+#endif
+    }
+    else { const cJSON *a = js_arr(j, "streams"); fprintf(stderr, "[addon] streams from %s: %d (%u ms)\n", p->name, a ? cJSON_GetArraySize(a) : 0, ms); if (r->keep && a) kept_put(r->vid, p->idx, a);
+#if defined(SB_DIAG)
+      fprintf(stderr, "[diag/streams] on_streams addon=%s outcome=json raw=%d streams_array_present=%d http_status=%d body_bytes=%u\n", p->name, a ? cJSON_GetArraySize(a) : 0, a ? 1 : 0, st, (unsigned)n);
+#endif
+    } /* (every answer, an empty one too: which addon gave what, how fast) */ /* (the code says why: refused, not found, the server's own failure) */
     streams_answer(p, js_arr(j, "streams")); net_json_free(j); }
+#if defined(SB_DIAG)
+  else fprintf(stderr, "[diag/streams] on_streams addon=%s outcome=skipped reason=cancelled http_status=%d body_bytes=%u\n", p->name, st, (unsigned)n);
+#endif
   stream_part_done(p);
 }
 /* a title's own video streams (meta.videos[].streams): they replace the addons' for that video, as the official apps do */
@@ -1150,7 +1201,11 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
   if (own) { r->own = cJSON_Duplicate(own, 1); StreamPart *p = calloc(1, sizeof *p); p->req = r; copy_str(p->name, sizeof p->name, T("This title")); r->pending = r->count = 1;
     net_file("", on_own_streams, p); return r->tok; } /* (a file that is not there: answered on the next frame, never inside this call) */
   int idx = 0; const cJSON *ad;
-  if (a) cJSON_ArrayForEach(ad, a) { if (!addon_serves(ad, "stream", type, vid)) continue; if (only >= 0 && idx != only) { idx++; continue; }
+  if (a) cJSON_ArrayForEach(ad, a) { if (!addon_serves(ad, "stream", type, vid)) {
+#if defined(SB_DIAG)
+      fprintf(stderr, "[diag/streams] skipped stage=streams_req addon=%s reason=addon_serves type=%s vid=%s\n", addon_name(ad), type, vid);
+#endif
+      continue; } if (only >= 0 && idx != only) { idx++; continue; }
     StreamPart *p = calloc(1, sizeof *p); p->req = r; p->idx = idx++; p->at = SDL_GetTicks(); copy_str(p->name, sizeof p->name, addon_name(ad));
     char base[SB_ADDON_BASE], url[SB_ADDON_REQ], aq[SB_ADDON_Q]; addon_base(ad, base, sizeof base); addon_query(ad, aq, sizeof aq); addon_url(url, sizeof url, base, "stream", type, vid, NULL); addon_q_add(url, sizeof url, aq);
 #if defined(SB_DIAG)
