@@ -35,7 +35,8 @@ jobs:
         run: |
           mkdir -p "$ORIGIN_BUILD/sdk"
           cd "$ORIGIN_BUILD/sdk"
-          gh release download -R webosbrew/native-toolchain -p "*sdk-buildroot*" -O sdk.tar.bz2
+          gh release download -R webosbrew/native-toolchain -p "*sdk-buildroot_macos-arm64*" -O sdk.tar.bz2
+
           tar -xf sdk.tar.bz2
           SYSROOT=$(find "$ORIGIN_BUILD/sdk" -type d -name sysroot | head -1)
           mkdir -p "$ORIGIN_BUILD/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi"
