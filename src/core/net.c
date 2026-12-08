@@ -44,6 +44,23 @@ static void share_start(void) {
 static char caPath[1024];
 /* "StremioOrigin/1.0.0 (webOS; native)": the running version, the platform it runs on */
 static const char *ua(void) { static char u[96]; if (!u[0]) { const char *d = plat_device_name(); snprintf(u, sizeof u, "StremioOrigin/%s (%s; native)", update_current(), strstr(d, "webOS") ? "webOS" : strstr(d, "Android") ? "Android TV" : "Mac"); } return u; }
+/* SB_DIAG (diagnostic build only): one safe line per finished HTTP request. Never the path or the query - an
+   addon's address carries its private settings and keys, so only scheme://host:port is written, and never tokens. */
+#if defined(SB_DIAG)
+static void diag_log(CURL *c, Req *r, CURLcode rc, long code) {
+  double connect = 0, tls = 0, ttfb = 0, total = 0; const char *ct = NULL;
+  f_easy_getinfo(c, CURLINFO_CONNECT_TIME, &connect);
+  f_easy_getinfo(c, CURLINFO_APPCONNECT_TIME, &tls);
+  f_easy_getinfo(c, CURLINFO_STARTTRANSFER_TIME, &ttfb);
+  f_easy_getinfo(c, CURLINFO_TOTAL_TIME, &total);
+  f_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
+  char host[128] = ""; int port = 0; url_host(r->url, host, sizeof host, &port);
+  fprintf(stderr,
+    "[diag/net] %s:%d HTTP=%d curl=%d connect=%.0fms tls=%.0fms ttfb=%.0fms total=%.0fms size=%zu ctype=%s\n",
+    host, port, (int)code, (int)rc,
+    connect * 1e3, tls * 1e3, ttfb * 1e3, total * 1e3, r->len, ct ? ct : "-");
+}
+#endif
 
 static int resolve(void) {
 #ifdef SB_MAC
@@ -195,6 +212,9 @@ static void perform(Req *r) {
   CURLcode rc = f_easy_perform(c);
   long code = 0; f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
   r->status = rc == CURLE_OK ? (int)code : 0; log_fail(rc, r->url);
+#if defined(SB_DIAG)
+  diag_log(c, r, rc, code);
+#endif
   if (r->size) { char t[32]; int k = snprintf(t, sizeof t, "%.0f", r->total > 0 ? r->total : 0); free(r->body); r->body = (unsigned char *)strdup(t); r->len = (size_t)k; r->status = (int)code; } /* the server's answer even without a size (a 404 says why a film will not play); 0 = no answer */
   thread_handle_done(c, keep); if (hs) f_slist_free_all(hs); if (pin) f_slist_free_all(pin);
 }

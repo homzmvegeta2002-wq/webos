@@ -110,3 +110,20 @@ int addon_cat_default_extra(const cJSON *cat, char *out, size_t cap) {
 void addon_cache_hints(const cJSON *j, AddonCache *c) {
   c->maxAge = (long)js_num(j, "cacheMaxAge", -1); c->staleRevalidate = (long)js_num(j, "staleRevalidate", -1); c->staleError = (long)js_num(j, "staleError", -1);
 }
+#if defined(SB_DIAG)
+/* a safe one-line summary of an addon's manifest: name, id, host class, resources, types. Never the address. */
+void addon_diag(const cJSON *ad, const char *tag) {
+  const cJSON *man = js_obj(ad, "manifest"); const char *tu = js_str(ad, "transportUrl", "");
+  char res[128] = ""; size_t rl = 0; const cJSON *r;
+  const cJSON *resArr = js_arr(man, "resources");
+  if (resArr) cJSON_ArrayForEach(r, resArr) {
+    const cJSON *nmObj = js_obj(r, "name"); const char *nm = NULL;
+    if (cJSON_IsString(r)) nm = r->valuestring; else if (nmObj && cJSON_IsString(nmObj)) nm = nmObj->valuestring;
+    if (nm && rl + strlen(nm) + 2 < sizeof res) rl += (size_t)snprintf(res + rl, sizeof res - rl, "%s%s", rl ? "," : "", nm);
+  }
+  char ty[128] = ""; size_t tl = 0; const cJSON *t;
+  const cJSON *tyArr = js_arr(man, "types");
+  if (tyArr) cJSON_ArrayForEach(t, tyArr) if (cJSON_IsString(t) && tl + strlen(t->valuestring) + 2 < sizeof ty) tl += (size_t)snprintf(ty + tl, sizeof ty - tl, "%s%s", tl ? "," : "", t->valuestring);
+  fprintf(stderr, "[diag/addon] %s: %s · %s · %s · res=%s · types=%s\n", tag, addon_name(ad), js_str(man, "id", "?"), sb_host_class(tu), res[0] ? res : "-", ty[0] ? ty : "-");
+}
+#endif

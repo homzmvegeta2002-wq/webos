@@ -137,6 +137,7 @@ jobs:
       - name: Build app (webos)
         env:
           ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
+          SB_EXTRA_CFLAGS: "-DSB_DIAG=1"
         run: |
           chmod +x tools/build.sh
 
@@ -151,6 +152,7 @@ jobs:
       - name: Package IPK
         env:
           ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
+          SB_EXTRA_CFLAGS: "-DSB_DIAG=1"
         run: |
           chmod +x tools/package.sh
 
@@ -166,6 +168,6 @@ jobs:
       - name: Upload IPK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: stremio-origin-ipk
+          name: stremio-origin-ipk-diagnostic
           path: dist/*.ipk
           if-no-files-found: error

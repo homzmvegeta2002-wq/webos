@@ -40,4 +40,8 @@ int  addon_cat_default_extra(const cJSON *cat, char *out, size_t cap);
 /* an answer's cache hints in seconds (cacheMaxAge, staleRevalidate, staleError; -1 when absent) */
 typedef struct { long maxAge, staleRevalidate, staleError; } AddonCache;
 void addon_cache_hints(const cJSON *answer, AddonCache *out);
+#if defined(SB_DIAG)
+/* a safe one-line summary of an addon's manifest: name, id, host class, resources, types. Never the address. */
+void addon_diag(const cJSON *ad, const char *tag);
+#endif
 #endif
