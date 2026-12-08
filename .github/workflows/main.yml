@@ -1,0 +1,83 @@
+name: Build webOS IPK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-webos:
+    runs-on: ubuntu-latest
+    env:
+      ORIGIN_BUILD: ${{ github.workspace }}/../origin-build
+      ZIG_VERSION: 0.17.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils curl git python3 pkg-config ca-certificates \
+            libcurl4-openssl-dev libz-dev unzip xz-utils bzip2 jq
+
+      - name: Setup Zig (Linux x86_64)
+        run: |
+          mkdir -p "$ORIGIN_BUILD"
+          cd "$ORIGIN_BUILD"
+          ZURL="https://ziglang.org"
+          curl -fsSL -o zig.tar.xz "${ZURL}/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          tar -xJf zig.tar.xz
+
+      - name: Download webOS buildroot sysroot
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$ORIGIN_BUILD/sdk"
+          cd "$ORIGIN_BUILD/sdk"
+          gh release download webos-347bf73.12 -R webosbrew/native-toolchain -p "*linux-x86_64*.tar.bz2" -O sdk.tar.bz2
+          tar -xjf sdk.tar.bz2
+          SYSROOT=$(find "$ORIGIN_BUILD/sdk" -type d -name sysroot | head -1)
+          mkdir -p "$ORIGIN_BUILD/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi"
+          if [ "$SYSROOT" != "$ORIGIN_BUILD/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi/sysroot" ]; then
+            cp -r "$SYSROOT" "$ORIGIN_BUILD/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi/sysroot"
+          fi
+
+      - name: Extract libsbengine.so and libsbdts.so from latest release IPK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/ipk-extract "$GITHUB_WORKSPACE/build/webos"
+          cd /tmp/ipk-extract
+          gh release download -R stremio-origin/webos -p "*.ipk" -O release.ipk
+          ar x release.ipk
+          tar -xzf data.tar.gz 2>/dev/null || tar -xf data.tar.*
+          find /tmp/ipk-extract -name "libsbengine.so" -exec cp {} "$GITHUB_WORKSPACE/build/webos/" \;
+          find /tmp/ipk-extract -name "libsbdts.so" -exec cp {} "$GITHUB_WORKSPACE/build/webos/" \;
+          ls -la "$GITHUB_WORKSPACE/build/webos/"
+
+      - name: Install ares-cli
+        run: npm install -g @webosose/ares-cli
+
+      - name: Build app (webos)
+        env:
+          ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
+          SDK: ${{ env.ORIGIN_BUILD }}/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi/sysroot
+        run: |
+          chmod +x tools/build.sh
+          APPID=tv.stremioorigin.app tools/build.sh webos
+
+      - name: Package IPK
+        env:
+          ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
+          SDK: ${{ env.ORIGIN_BUILD }}/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi/sysroot
+        run: |
+          chmod +x tools/package.sh
+          tools/package.sh
+
+      - name: Upload IPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stremio-origin-ipk
+          path: dist/*.ipk
+          if-no-files-found: error
