@@ -44,23 +44,6 @@ static void share_start(void) {
 static char caPath[1024];
 /* "StremioOrigin/1.0.0 (webOS; native)": the running version, the platform it runs on */
 static const char *ua(void) { static char u[96]; if (!u[0]) { const char *d = plat_device_name(); snprintf(u, sizeof u, "StremioOrigin/%s (%s; native)", update_current(), strstr(d, "webOS") ? "webOS" : strstr(d, "Android") ? "Android TV" : "Mac"); } return u; }
-/* SB_DIAG (diagnostic build only): one safe line per finished HTTP request. Never the path or the query - an
-   addon's address carries its private settings and keys, so only scheme://host:port is written, and never tokens. */
-#if defined(SB_DIAG)
-static void diag_log(CURL *c, Req *r, CURLcode rc, long code) {
-  double connect = 0, tls = 0, ttfb = 0, total = 0; const char *ct = NULL;
-  f_easy_getinfo(c, CURLINFO_CONNECT_TIME, &connect);
-  f_easy_getinfo(c, CURLINFO_APPCONNECT_TIME, &tls);
-  f_easy_getinfo(c, CURLINFO_STARTTRANSFER_TIME, &ttfb);
-  f_easy_getinfo(c, CURLINFO_TOTAL_TIME, &total);
-  f_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
-  char host[128] = ""; int port = 0; url_host(r->url, host, sizeof host, &port);
-  fprintf(stderr,
-    "[diag/net] %s:%d HTTP=%d curl=%d connect=%.0fms tls=%.0fms ttfb=%.0fms total=%.0fms size=%zu ctype=%s\n",
-    host, port, (int)code, (int)rc,
-    connect * 1e3, tls * 1e3, ttfb * 1e3, total * 1e3, r->len, ct ? ct : "-");
-}
-#endif
 
 static int resolve(void) {
 #ifdef SB_MAC
@@ -132,6 +115,23 @@ static int url_host(const char *url, char *host, size_t cap, int *port) { /* sch
   const char *col = memchr(p, ':', (size_t)(end - p)); size_t hl = (size_t)((col ? col : end) - p); if (!hl || hl >= cap) return 0;
   memcpy(host, p, hl); host[hl] = 0; *port = col ? atoi(col + 1) : https ? 443 : 80; return 1;
 }
+/* SB_DIAG (diagnostic build only): one safe line per finished HTTP request. Never the path or the query - an
+   addon's address carries its private settings and keys, so only scheme://host:port is written, and never tokens. */
+#if defined(SB_DIAG)
+static void diag_log(CURL *c, Req *r, CURLcode rc, long code) {
+  double connect = 0, tls = 0, ttfb = 0, total = 0; const char *ct = NULL;
+  f_easy_getinfo(c, CURLINFO_CONNECT_TIME, &connect);
+  f_easy_getinfo(c, CURLINFO_APPCONNECT_TIME, &tls);
+  f_easy_getinfo(c, CURLINFO_STARTTRANSFER_TIME, &ttfb);
+  f_easy_getinfo(c, CURLINFO_TOTAL_TIME, &total);
+  f_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
+  char host[128] = ""; int port = 0; url_host(r->url, host, sizeof host, &port);
+  fprintf(stderr,
+    "[diag/net] %s:%d HTTP=%d curl=%d connect=%.0fms tls=%.0fms ttfb=%.0fms total=%.0fms size=%zu ctype=%s\n",
+    host, port, (int)code, (int)rc,
+    connect * 1e3, tls * 1e3, ttfb * 1e3, total * 1e3, r->len, ct ? ct : "-");
+}
+#endif
 static int dns_a(const char *host, char *ip, size_t cap, int *ttl) { /* one A question, UDP, 1.5 s */
   unsigned char q[300]; size_t k = 0; unsigned id = (unsigned)SDL_GetTicks() & 0xffff;
   q[k++] = id >> 8; q[k++] = id & 255; q[k++] = 1; q[k++] = 0; q[k++] = 0; q[k++] = 1; for (int i = 0; i < 6; i++) q[k++] = 0; /* recursion desired, one question */
