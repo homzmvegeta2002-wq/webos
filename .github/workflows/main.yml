@@ -1,3 +1,4 @@
+
 name: Build webOS IPK
 
 on:
@@ -8,74 +9,160 @@ on:
 jobs:
   build-webos:
     runs-on: ubuntu-latest
+
     env:
       ORIGIN_BUILD: ${{ github.workspace }}/../origin-build
       ZIG_VERSION: 0.17.0
-    steps:
-      - uses: actions/checkout@v4
 
+    steps:
+      # 1. Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Install dependencies
       - name: Install system deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential binutils curl git python3 pkg-config ca-certificates \
-            libcurl4-openssl-dev libz-dev unzip xz-utils bzip2 jq
+            build-essential binutils curl git python3 pkg-config \
+            ca-certificates libcurl4-openssl-dev libz-dev \
+            unzip xz-utils bzip2 jq gh
 
+      # 3. Setup Zig
       - name: Setup Zig (Linux x86_64)
         run: |
           mkdir -p "$ORIGIN_BUILD"
           cd "$ORIGIN_BUILD"
-          ZURL="https://ziglang.org"
-          curl -fsSL -o zig.tar.xz "${ZURL}/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+
+          curl -fL --retry 3 \
+            -o zig.tar.xz \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+
           tar -xJf zig.tar.xz
 
+          ZIG_BIN="$ORIGIN_BUILD/zig-x86_64-linux-${ZIG_VERSION}/zig"
+
+          if [ ! -x "$ZIG_BIN" ]; then
+            echo "ERROR: Zig executable not found"
+            exit 1
+          fi
+
+          "$ZIG_BIN" version
+
+      # 4. Download and configure webOS SDK
       - name: Download webOS buildroot sysroot
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p "$ORIGIN_BUILD/sdk"
           cd "$ORIGIN_BUILD/sdk"
-          gh release download -R webosbrew/native-toolchain -p "*sdk-buildroot_macos-arm64*" -O sdk.tar.bz2
 
-          tar -xf sdk.tar.bz2
-          SYSROOT=$(find "$ORIGIN_BUILD/sdk" -type d -name sysroot | head -1)
-          mkdir -p "$ORIGIN_BUILD/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi"
-          if [ "$SYSROOT" != "$ORIGIN_BUILD/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi/sysroot" ]; then
-            cp -r "$SYSROOT" "$ORIGIN_BUILD/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi/sysroot"
+          curl -fL --retry 3 \
+            -o sdk.tar.gz \
+            "https://github.com/openlgtv/buildroot-nc4/releases/download/2026.08-webos/arm-webos-linux-gnueabi_sdk-buildroot-x86_64.tar.gz"
+
+          tar -xzf sdk.tar.gz
+
+          SDK_ROOT="$ORIGIN_BUILD/sdk/arm-webos-linux-gnueabi_sdk-buildroot"
+
+          if [ ! -f "$SDK_ROOT/relocate-sdk.sh" ]; then
+            echo "ERROR: relocate-sdk.sh not found"
+            find "$ORIGIN_BUILD/sdk" -maxdepth 4 -type f
+            exit 1
           fi
 
-      - name: Extract libsbengine.so and libsbdts.so from latest release IPK
+          chmod +x "$SDK_ROOT/relocate-sdk.sh"
+
+          cd "$SDK_ROOT"
+          ./relocate-sdk.sh
+
+          SYSROOT=$(find "$SDK_ROOT" -type d -name sysroot | head -1)
+
+          if [ -z "$SYSROOT" ]; then
+            echo "ERROR: sysroot not found"
+            exit 1
+          fi
+
+          echo "SDK=$SYSROOT" >> "$GITHUB_ENV"
+
+          echo "SDK installed successfully"
+          echo "SDK path: $SYSROOT"
+
+          ls -la "$SYSROOT"
+
+      # 5. Extract required Stremio libraries
+      - name: Extract libsbengine.so and libsbdts.so
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p /tmp/ipk-extract "$GITHUB_WORKSPACE/build/webos"
           cd /tmp/ipk-extract
-          gh release download -R stremio-origin/webos -p "*.ipk" -O release.ipk
+
+          gh release download \
+            -R stremio-origin/webos \
+            -p "*.ipk" \
+            -O release.ipk
+
           ar x release.ipk
-          tar -xzf data.tar.gz 2>/dev/null || tar -xf data.tar.*
-          find /tmp/ipk-extract -name "libsbengine.so" -exec cp {} "$GITHUB_WORKSPACE/build/webos/" \;
-          find /tmp/ipk-extract -name "libsbdts.so" -exec cp {} "$GITHUB_WORKSPACE/build/webos/" \;
+
+          DATA_ARCHIVE=$(find . -maxdepth 1 -type f \
+            -name "data.tar.*" | head -1)
+
+          if [ -z "$DATA_ARCHIVE" ]; then
+            echo "ERROR: IPK data archive not found"
+            exit 1
+          fi
+
+          tar -xf "$DATA_ARCHIVE"
+
+          for LIB in libsbengine.so libsbdts.so; do
+            SOURCE=$(find /tmp/ipk-extract -type f \
+              -name "$LIB" | head -1)
+
+            if [ -z "$SOURCE" ]; then
+              echo "ERROR: $LIB not found in release IPK"
+              exit 1
+            fi
+
+            cp "$SOURCE" "$GITHUB_WORKSPACE/build/webos/"
+            echo "Extracted: $LIB"
+          done
+
           ls -la "$GITHUB_WORKSPACE/build/webos/"
 
+      # 6. Install ares-cli
       - name: Install ares-cli
-        run: npm install -g @webosose/ares-cli
+        run: |
+          npm install -g @webosose/ares-cli
 
+      # 7. Build webOS application
       - name: Build app (webos)
         env:
           ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
-          SDK: ${{ env.ORIGIN_BUILD }}/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi/sysroot
         run: |
           chmod +x tools/build.sh
+
+          echo "Using Zig:"
+          "$ZIG" version
+
+          echo "Using SDK: $SDK"
+
           APPID=tv.stremioorigin.app tools/build.sh webos
 
+      # 8. Package IPK
       - name: Package IPK
         env:
           ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
-          SDK: ${{ env.ORIGIN_BUILD }}/sdk/arm-webos-linux-gnueabi_sdk-buildroot/arm-webos-linux-gnueabi/sysroot
         run: |
           chmod +x tools/package.sh
+
+          echo "Packaging webOS application..."
+
           tools/package.sh
 
+          echo "Checking generated IPK..."
+
+          ls -lah dist/
+
+      # 9. Upload IPK artifact
       - name: Upload IPK artifact
         uses: actions/upload-artifact@v4
         with:
