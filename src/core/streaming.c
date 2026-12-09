@@ -23,33 +23,33 @@
 typedef struct {
   const char *name, *slug, *logo;
   int movie[4], tv[4];
-  float uv[4];      /* measured visible-logo bounds (u0,v0,u1,v1) inside the square tile: contain-fit these, not the canvas */
 } Service;
 
-/* Provider IDs and transparent logo paths verified live against TMDB /watch/providers/{movie,tv}. */
+/* Provider IDs verified live against TMDB /watch/providers/{movie,tv}; logos are tightly cropped
+   local copies of those official assets (assets/streaming/, no runtime CDN). */
 static const Service SERVICES[SB_STREAMING_SERVICES] = {
-  { "Netflix", "netflix", "https://image.tmdb.org/t/p/w500/rK1KljqmbvO9HQa1PBFLILWah72.png", { 8, 1796, 0, 0 }, { 8, 1796, 0, 0 } , {0.302,0.146,0.7,0.856} },
-  { "Prime Video", "prime-video", "https://image.tmdb.org/t/p/w500/gMZdpavHmxFNnLpMHwVxfqeux2g.png", { 9, 119, 0, 0 }, { 9, 119, 0, 0 } , {0.136,0.136,0.866,0.866} },
-  { "Disney+", "disney-plus", "https://image.tmdb.org/t/p/w500/5eZ872CghnHFLB1j8grszbrx0dx.png", { 337, 0, 0, 0 }, { 337, 0, 0, 0 } , {0.034,0.218,0.964,0.736} },
-  { "HBO Max", "hbo-max", "https://image.tmdb.org/t/p/w500/skypuy7SXuugIQeYg0IglmzoKaS.png", { 1899, 0, 0, 0 }, { 1899, 0, 0, 0 } , {0.224,0.276,0.79,0.69} },
-  { "Apple TV+", "apple-tv-plus", "https://image.tmdb.org/t/p/w500/v9SnyvYt0U3KGgBH3Sbh3z4yODe.png", { 350, 0, 0, 0 }, { 350, 0, 0, 0 } , {0.104,0.24,0.89,0.67} },
-  { "Paramount+", "paramount-plus", "https://image.tmdb.org/t/p/w500/pkx3klJlwW5JdtaulvDx6hDNtch.png", { 531, 0, 0, 0 }, { 531, 0, 0, 0 } , {0.098,0.25,0.91,0.764} },
-  { "Hulu", "hulu", "https://image.tmdb.org/t/p/w500/44uAnmSqvA4yBOdbPWN8YgQHjWm.png", { 15, 0, 0, 0 }, { 15, 0, 0, 0 } , {0.088,0.342,0.936,0.632} },
-  { "Peacock", "peacock", "https://image.tmdb.org/t/p/w500/a1UIdq5BrkcAxnxcUhFsNbXnxeu.png", { 386, 387, 0, 0 }, { 386, 387, 0, 0 } , {0.088,0.356,0.936,0.63} },
-  { "Crunchyroll", "crunchyroll", "https://image.tmdb.org/t/p/w500/uFL3c4Cq8M6WoLymlC5Y8bmGytV.png", { 283, 0, 0, 0 }, { 283, 0, 0, 0 } , {0.188,0.188,0.814,0.814} },
-  { "Starz", "starz", "https://image.tmdb.org/t/p/w500/h25xjouKmiSmFiiqw0aDXbxGZo7.png", { 43, 630, 0, 0 }, { 43, 630, 0, 0 } , {0.088,0.4,0.93,0.602} },
-  { "AMC+", "amc-plus", "https://image.tmdb.org/t/p/w500/wsCUflcmL4dCkzBUaGP8cj1cTkh.png", { 526, 0, 0, 0 }, { 526, 0, 0, 0 } , {0.112,0.28,0.964,0.724} },
-  { "Crave", "crave", "https://image.tmdb.org/t/p/w500/a2o4bE63LR71m8jHrkx9BnBucN0.png", { 230, 0, 0, 0 }, { 230, 0, 0, 0 } , {0.122,0.412,0.884,0.564} },
-  { "Criterion", "criterion", "https://image.tmdb.org/t/p/w500/32XVilXkVbrwV96O3N5i0rtuyd6.png", { 258, 0, 0, 0 }, { 0, 0, 0, 0 } , {0.04,0.028,0.962,0.974} },
-  { "Curiosity Stream", "curiosity-stream", "https://image.tmdb.org/t/p/w500/oPrhlrmvdq8QDWVXgHLAZz8B2Of.png", { 190, 603, 0, 0 }, { 190, 603, 0, 0 } , {0.082,0.08,0.924,0.924} },
-  { "Discovery+", "discovery-plus", "https://image.tmdb.org/t/p/w500/8B7fVLDHbdZAv7JcZSTqFLVchUq.png", { 520, 524, 584, 0 }, { 520, 524, 584, 0 } , {0.156,0.19,0.846,0.862} },
-  { "Hayu", "hayu", "https://image.tmdb.org/t/p/w500/rQt1hWSiUthS3vDuIEO9NiJa3nN.png", { 0, 0, 0, 0 }, { 223, 296, 0, 0 } , {0.1,0.354,0.902,0.648} },
-  { "Magellan", "magellan", "https://image.tmdb.org/t/p/w500/hyo2pwkoGKt5Erpz9TfgNQbN8uq.png", { 551, 0, 0, 0 }, { 551, 0, 0, 0 } , {0.078,0.06,0.944,0.944} },
-  { "MGM+", "mgm-plus", "https://image.tmdb.org/t/p/w500/q63Uzpu7JAs566vA2G23Lk7LcID.png", { 34, 0, 0, 0 }, { 34, 0, 0, 0 } , {0.05,0.312,0.984,0.714} },
-  { "Mubi", "mubi", "https://image.tmdb.org/t/p/w500/k7iSlvgWzZuO4zU5PcBjhABMuia.png", { 11, 0, 0, 0 }, { 0, 0, 0, 0 } , {0.074,0.366,0.928,0.638} },
-  { "Pluto TV", "pluto-tv", "https://image.tmdb.org/t/p/w500/fN4czqaMQNLeF6sSSIjGbAWzvwK.png", { 300, 0, 0, 0 }, { 300, 0, 0, 0 } , {0.092,0.194,0.91,0.808} },
-  { "Shudder", "shudder", "https://image.tmdb.org/t/p/w500/58O6yqUFM6qoOiBNAddJs7xNKc.png", { 99, 204, 0, 0 }, { 99, 204, 0, 0 } , {0.308,0.248,0.692,0.754} },
-  { "Tubi TV", "tubi-tv", "https://image.tmdb.org/t/p/w500/9dEuvA8wg5TSeFBZlPxSVdimJ.png", { 73, 0, 0, 0 }, { 73, 0, 0, 0 } , {0.13,0.38,0.872,0.622} },
+  { "Netflix", "netflix", "streaming/netflix.png", { 8, 1796, 0, 0 }, { 8, 1796, 0, 0 } },
+  { "Prime Video", "prime-video", "streaming/prime-video.png", { 9, 119, 0, 0 }, { 9, 119, 0, 0 } },
+  { "Disney+", "disney-plus", "streaming/disney-plus.png", { 337, 0, 0, 0 }, { 337, 0, 0, 0 } },
+  { "HBO Max", "hbo-max", "streaming/hbo-max.png", { 1899, 0, 0, 0 }, { 1899, 0, 0, 0 } },
+  { "Apple TV+", "apple-tv-plus", "streaming/apple-tv-plus.png", { 350, 0, 0, 0 }, { 350, 0, 0, 0 } },
+  { "Paramount+", "paramount-plus", "streaming/paramount-plus.png", { 531, 0, 0, 0 }, { 531, 0, 0, 0 } },
+  { "Hulu", "hulu", "streaming/hulu.png", { 15, 0, 0, 0 }, { 15, 0, 0, 0 } },
+  { "Peacock", "peacock", "streaming/peacock.png", { 386, 387, 0, 0 }, { 386, 387, 0, 0 } },
+  { "Crunchyroll", "crunchyroll", "streaming/crunchyroll.png", { 283, 0, 0, 0 }, { 283, 0, 0, 0 } },
+  { "Starz", "starz", "streaming/starz.png", { 43, 630, 0, 0 }, { 43, 630, 0, 0 } },
+  { "AMC+", "amc-plus", "streaming/amc-plus.png", { 526, 0, 0, 0 }, { 526, 0, 0, 0 } },
+  { "Crave", "crave", "streaming/crave.png", { 230, 0, 0, 0 }, { 230, 0, 0, 0 } },
+  { "Criterion", "criterion", "streaming/criterion.png", { 258, 0, 0, 0 }, { 0, 0, 0, 0 } },
+  { "Curiosity Stream", "curiosity-stream", "streaming/curiosity-stream.png", { 190, 603, 0, 0 }, { 190, 603, 0, 0 } },
+  { "Discovery+", "discovery-plus", "streaming/discovery-plus.png", { 520, 524, 584, 0 }, { 520, 524, 584, 0 } },
+  { "Hayu", "hayu", "streaming/hayu.png", { 0, 0, 0, 0 }, { 223, 296, 0, 0 } },
+  { "Magellan", "magellan", "streaming/magellan.png", { 551, 0, 0, 0 }, { 551, 0, 0, 0 } },
+  { "MGM+", "mgm-plus", "streaming/mgm-plus.png", { 34, 0, 0, 0 }, { 34, 0, 0, 0 } },
+  { "Mubi", "mubi", "streaming/mubi.png", { 11, 0, 0, 0 }, { 0, 0, 0, 0 } },
+  { "Pluto TV", "pluto-tv", "streaming/pluto-tv.png", { 300, 0, 0, 0 }, { 300, 0, 0, 0 } },
+  { "Shudder", "shudder", "streaming/shudder.png", { 99, 204, 0, 0 }, { 99, 204, 0, 0 } },
+  { "Tubi TV", "tubi-tv", "streaming/tubi-tv.png", { 73, 0, 0, 0 }, { 73, 0, 0, 0 } },
 };
 
 /* Verified TMDB genre ids. Empty genre = no verified TMDB mapping, so the catalog is omitted. */
@@ -103,7 +103,6 @@ int streaming_service_count(void){return SB_STREAMING_SERVICES;}
 const char *streaming_service_name(int i){return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].name:"";}
 const char *streaming_service_slug(int i){return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].slug:"";}
 const char *streaming_service_logo(int i){return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].logo:"";}
-const float *streaming_service_logo_uv(int i){static const float FULL[4]={0,0,1,1};return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].uv:FULL;}
 int streaming_is(const char*u){return u&&!strncmp(u,SB_STREAMING_PREFIX,strlen(SB_STREAMING_PREFIX));}
 int streaming_folder_id(const char*slug,char*out,size_t cap){if(!slug||!out||!cap)return 0;int n=snprintf(out,cap,SB_STREAMING_FOLDER_ID"%s",slug);return n>0&&(size_t)n<cap;}
 int streaming_folder_slug(const char*id,char*out,size_t cap){if(!id||!out||!cap)return 0;const char*p=strstr(id,SB_STREAMING_FOLDER_ID);if(!p)return 0;p+=strlen(SB_STREAMING_FOLDER_ID);if(!*p)return 0;copy_str(out,cap,p);return 1;}

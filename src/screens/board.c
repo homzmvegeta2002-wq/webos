@@ -15,6 +15,7 @@
 #include "core/tmdb.h"
 #include "core/json.h"
 #include "core/streaming.h"
+#include "platform/plat.h"
 #include "screens/streamfolders.h"
 #include "ui/glass.h"
 #include "ui/icon.h"
@@ -411,9 +412,10 @@ static void streaming_folder_row(Board *b) {
   ItemList *l = calloc(1, sizeof *l); if (!l) return; l->items = calloc(SB_STREAMING_SERVICES, sizeof(Item)); if (!l->items) { free(l); return; }
   for (int i = 0; i < SB_STREAMING_SERVICES; i++) {
     char id[96]; streaming_folder_id(streaming_service_slug(i), id, sizeof id);
+    char logoUrl[1100]; snprintf(logoUrl, sizeof logoUrl, "file://%s/%s", plat_asset_dir(), streaming_service_logo(i)); /* bundled asset: no CDN at runtime */
     cJSON *m = cJSON_CreateObject(); cJSON_AddStringToObject(m, "id", id); cJSON_AddStringToObject(m, "type", "folder");
-    cJSON_AddStringToObject(m, "name", streaming_service_name(i)); cJSON_AddStringToObject(m, "poster", streaming_service_logo(i));
-    cJSON_AddStringToObject(m, "logo", streaming_service_logo(i)); cJSON_AddStringToObject(m, "background", ""); cJSON_AddStringToObject(m, "posterShape", "landscape"); /* the logo as a logo (never a backdrop) */
+    cJSON_AddStringToObject(m, "name", streaming_service_name(i)); cJSON_AddStringToObject(m, "poster", logoUrl);
+    cJSON_AddStringToObject(m, "logo", logoUrl); cJSON_AddStringToObject(m, "background", ""); cJSON_AddStringToObject(m, "posterShape", "landscape"); /* the logo as a logo (never a backdrop) */
     cJSON_AddStringToObject(m, "metaLine", ""); sb_fill_item(&l->items[l->n], m, "folder"); cJSON_Delete(m); if (l->items[l->n].id[0]) l->n++;
   }
   l->total = l->n; r->items = *l; free(l); row_lcat(r);
@@ -1610,28 +1612,28 @@ static void ov_draw(Board *b, float kk);
    contained whole at its own proportions on the brand gradient (never stretched, never cropped),
    no text label underneath, a slow float and a clear focus ring on the selected tile. */
 static const uint32_t SB_BRAND_BG[SB_STREAMING_SERVICES][2] = {
-  { 0xff141414, 0xff000000 }, /* Netflix: black */
-  { 0xff5db9f5, 0xff2f83c8 }, /* Prime Video: blue gradient */
-  { 0xff101c4e, 0xff2a2a72 }, /* Disney+: deep blue */
-  { 0xff12122b, 0xff31265e }, /* HBO Max: dark premium */
-  { 0xff000000, 0xff1c1c1e }, /* Apple TV+: black */
-  { 0xff0064ff, 0xff003b9e }, /* Paramount+: blue */
-  { 0xff063b2a, 0xff0b5c3f }, /* Hulu: dark green */
-  { 0xff000000, 0xff141414 }, /* Peacock: black */
-  { 0xfff47521, 0xffb34a00 }, /* Crunchyroll: orange */
-  { 0xff0b0b1e, 0xff1e1b4b }, /* Starz: navy */
-  { 0xff0a0a2e, 0xff1b1b4d }, /* AMC+: navy */
-  { 0xff12306e, 0xff7a1220 }, /* Crave: blue/red */
-  { 0xff000000, 0xff1a1a1a }, /* Criterion: black */
-  { 0xff0b2a4a, 0xff14508c }, /* Curiosity Stream: blue */
-  { 0xff00579f, 0xff0090d8 }, /* Discovery+: blue */
-  { 0xff4a0e4e, 0xffb5179e }, /* Hayu: magenta */
-  { 0xff0e2a38, 0xff1b4f6e }, /* Magellan: teal */
-  { 0xff1a1a1a, 0xff4a3a08 }, /* MGM+: black/gold */
-  { 0xff111826, 0xff000000 }, /* Mubi: near-black */
-  { 0xff111111, 0xff3a3200 }, /* Pluto TV: black/yellow hint */
-  { 0xff1a0505, 0xff3d0a0a }, /* Shudder: black/red */
-  { 0xffff4b44, 0xffc81e1e }, /* Tubi TV: red */
+  { 0xff141414, 0xff000000 }, /* Netflix */
+  { 0xff00a8e1, 0xff1a98ff }, /* Prime Video */
+  { 0xff040714, 0xff113ccf }, /* Disney+ */
+  { 0xff1a0b2e, 0xff090514 }, /* HBO Max */
+  { 0xff0d0d0d, 0xff000000 }, /* Apple TV+ */
+  { 0xff0064ff, 0xff003399 }, /* Paramount+ */
+  { 0xff0b0c0f, 0xff102a22 }, /* Hulu */
+  { 0xff111111, 0xff000000 }, /* Peacock */
+  { 0xff1a0f05, 0xff0d0d0d }, /* Crunchyroll */
+  { 0xff0b0e11, 0xff141a21 }, /* Starz */
+  { 0xff071d22, 0xff040d10 }, /* AMC+ */
+  { 0xff0038a8, 0xff001b54 }, /* Crave */
+  { 0xff181818, 0xff0a0a0a }, /* Criterion */
+  { 0xff0f172a, 0xff1e293b }, /* Curiosity Stream */
+  { 0xff0033a0, 0xff001a57 }, /* Discovery+ */
+  { 0xff2e0825, 0xff12030f }, /* Hayu */
+  { 0xff0b192c, 0xff050b14 }, /* Magellan */
+  { 0xff1f190d, 0xff0a0804 }, /* MGM+ */
+  { 0xff001489, 0xff000a47 }, /* Mubi */
+  { 0xff121212, 0xff000000 }, /* Pluto TV */
+  { 0xff240707, 0xff0a0202 }, /* Shudder */
+  { 0xff2b0945, 0xff12031f }, /* Tubi TV */
 };
 static void streaming_logos_draw(Board *b, Row *r, int ri, float y, float rowA) {
   int rtl = app_rtl(), active = focusOn(b) && ri == b->rowIdx; float a = rowA;
@@ -1645,14 +1647,13 @@ static void streaming_logos_draw(Board *b, Row *r, int ri, float y, float rowA) 
     float x = row_x0(r) + i * step - off; if (rtl) x = SB_W - x - cw;
     float fy = cy + sinf(app_now() * 1.1f + i * 0.42f) * 2.2f; hit_add(x, fy, cw, ch, card_focus, NULL, ri, i);
     float sc = focused ? 1.05f : 1.0f; if (sc != 1.0f) gfx_scale_push(sc, sc, x + cw / 2, fy + ch / 2);
-    gfx_rrect_v(x, fy, cw, ch, 20, SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][0], SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][1]); /* brand gradient behind the tile */
+    gfx_rrect_v(x, fy, cw, ch, 12, SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][0], SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][1]); /* brand gradient behind the tile */
     const Item *it = &r->items.items[i]; float ta = 0; GLuint t = 0;
     if (it->poster[0]) t = img_get(it->poster, (int)cw, (int)ch, &ta);
-    if (t && ta > 0) { const float *uv = streaming_service_logo_uv(i); float ua = ta * (uv[2] - uv[0]) / (uv[3] - uv[1]); /* the visible logo's own aspect, not the square canvas's */
-      float fw = cw, fh = fw / ua; if (fh > ch) { fh = ch; fw = fh * ua; } /* contain the measured content bounds: the whole logo, never stretched or cropped, filling the card */
-      gfx_opacity_push(focused ? 1.0f : 0.94f); gfx_image(t, x + (cw - fw) / 2, fy + (ch - fh) / 2, fw, fh, 0, WHITE_A(255), uv[0], uv[1], uv[2], uv[3]); gfx_opacity_pop(); }
+    if (t && ta > 0) { float fw = cw, fh = fw / ta; if (fh > ch) { fh = ch; fw = fh * ta; } /* contain the tightly cropped bundled logo: whole logo, never stretched or cropped, filling the card */
+      gfx_opacity_push(focused ? 1.0f : 0.94f); gfx_image(t, x + (cw - fw) / 2, fy + (ch - fh) / 2, fw, fh, 0, WHITE_A(255), 0, 0, 1, 1); gfx_opacity_pop(); }
     else text_draw(it->name, x + cw / 2, fy + ch / 2 - text_line_height(34) / 2, 34, 700, WHITE_A(230), 0, cw - 40, ALIGN_CENTER); /* loading/failed: name on the brand gradient, never black-only */
-    gfx_ring(x, fy, cw, ch, 20, focused ? 3.0f : 1.0f, focused ? WHITE_A(235) : WHITE_A(26));
+    gfx_ring(x, fy, cw, ch, 12, focused ? 3.0f : 1.0f, focused ? WHITE_A(235) : WHITE_A(26));
     if (sc != 1.0f) gfx_scale_pop();
   }
   if (a < 1) gfx_opacity_pop();

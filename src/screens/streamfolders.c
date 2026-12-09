@@ -5,6 +5,7 @@
 #include "core/stremio.h"
 #include "core/streaming.h"
 #include "core/net.h"
+#include "core/hit.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -89,12 +90,29 @@ static void enter(const void *p) {
 }
 static void leave(void) { close_all(); }
 
+static void do_back(void) {
+  if (F.mode == 1) { F.mode = 0; F.row = F.fullRow; return; }
+  close_all();
+}
+/* pointer targets (the Magic Remote click path goes through these, never through key() alone) */
+static void page_poster_focus(int row, int col) { F.row = row; F.col = col; }
+static void page_poster_act(int row, int col) {
+  F.row = row; F.col = col; CatState *c = &F.cats[row];
+  if (c->list && col >= 0 && col < c->list->n) open_title(&c->list->items[col]);
+}
+static void full_poster_focus(int idx, int unused) { (void)unused; F.fullFocus = idx; }
+static void full_poster_act(int idx, int unused) {
+  (void)unused; CatState *c = &F.cats[F.fullRow];
+  if (c->list && idx >= 0 && idx < c->list->n) { F.row = F.fullRow; F.col = idx; open_title(&c->list->items[idx]); }
+}
+static void chev_focus(int row, int unused) { (void)unused; F.row = row; F.col = -1; }
+static void chev_act(int row, int unused) { (void)unused; F.row = row; F.col = -1; F.mode = 1; F.fullRow = row; F.fullFocus = 0; F.fullFirst = 0; load_cat(row); }
+static void back_focus(int a, int b) { (void)a; (void)b; }
+static void back_act(int a, int b) { (void)a; (void)b; if (F.open) do_back(); }
+
 static int key(int k) {
   if (!F.open) return 1;
-  if (k == K_BACK) {
-    if (F.mode == 1) { F.mode = 0; F.row = F.fullRow; return 1; }
-    close_all(); return 1;
-  }
+  if (k == K_BACK) { do_back(); return 1; }
   if (F.mode == 1) {
     CatState *c = &F.cats[F.fullRow]; int n = c->list ? c->list->n : 0, cols = grid_cols();
     if (k == K_LEFT && F.fullFocus > 0) F.fullFocus--;
@@ -150,9 +168,11 @@ static void draw_header(const char *title) {
   /* No fullscreen control: the app window is already fullscreen on webOS, and a poster-size
      toggle dressed as fullscreen would be misleading. Back (arrow and remote) closes the page. */
   text_draw("<", PAD, 30, 42, 700, WHITE_A(235), 0, 0, ALIGN_LEFT);
+  hit_add(PAD - 8, 22, 64, 64, back_focus, back_act, 0, 0);
   text_draw(title, PAD + 42, 38, 40, 700, WHITE_A(255), -0.5f, 0, ALIGN_LEFT);
 }
-static void draw_poster(const Item *it, float x, float y, float w, float h, int active) {
+static void draw_poster(const Item *it, float x, float y, float w, float h, int active, HitFn focus, HitFn act, int a, int b) {
+  hit_add(x, y, w, h, focus, act, a, b); /* pointer hover focuses, click (act on release) opens this exact title */
   float asp = 0; GLuint t = it->poster[0] ? img_get(it->poster, (int)w, (int)h, &asp) : 0;
   gfx_rrect(x, y, w, h, 10, RGBA(26, 25, 34, 255)); /* behind: never a persisting black-only placeholder (title/year below stand alone) */
   if (t && asp > 0) { float u0, v0, u1, v1; img_cover_uv(asp, w / h, 1, &u0, &v0, &u1, &v1);
@@ -172,7 +192,9 @@ static void draw_page(void) {
     text_draw(">", chx, chy - text_line_height(22) / 2, 22, 700, headFocus ? RGB(0x12, 0x12, 0x18) : WHITE_A(200), 0, 0, ALIGN_CENTER);
     if (!c->list) { if (c->state == 1) text_draw(T("Loading..."), PAD + 2, y + TITLE_H + 12, 20, 500, WHITE_A(130), 0, 0, ALIGN_LEFT); continue; } /* headings show at once; progressive posters replace the note */
     int off = rowFocus ? F.rowOff : 0, shown = c->list->n - off; if (shown > cols) shown = cols; if (shown < 0) shown = 0;
-    for (int i = 0; i < shown; i++) draw_poster(&c->list->items[off + i], PAD + i * (pw + 18), y + TITLE_H, pw, ph, rowFocus && F.col == off + i);
+    hit_add(chx - 24, chy - 24, 48, 48, chev_focus, chev_act, r, 0);
+    hit_add(PAD, y, SB_W / 2, TITLE_H, chev_focus, chev_act, r, 0);
+    for (int i = 0; i < shown; i++) draw_poster(&c->list->items[off + i], PAD + i * (pw + 18), y + TITLE_H, pw, ph, rowFocus && F.col == off + i, page_poster_focus, page_poster_act, r, off + i);
   }
 }
 static void draw_full(void) {
@@ -183,7 +205,7 @@ static void draw_full(void) {
   for (int i = start; i < n; i++) {
     int k = i - start, x = PAD + (k % cols) * (pw + 18), y = HEAD_H + 8 + (k / cols) * (ph + TEXT_H + 18);
     if (y > SB_H) break;
-    draw_poster(&c->list->items[i], (float)x, y, pw, ph, i == F.fullFocus);
+    draw_poster(&c->list->items[i], (float)x, y, pw, ph, i == F.fullFocus, full_poster_focus, full_poster_act, i, 0);
   }
 }
 static void draw(void) {

@@ -43,9 +43,16 @@ int main(void) {
   CHECK(streaming_card_h(1600.0f) == 900.0f && streaming_card_h(500.0f) == 281.25f, "provider cards exactly 16:9");
   CHECK(!streaming_folder_slug("tt1234567", slug, sizeof slug), "movie id is not a folder");
   CHECK(streaming_folder_slug("sfolder:netflix", slug, sizeof slug) && !strcmp(slug, "netflix"), "folder id parses");
-  for (int i = 0; i < SB_STREAMING_SERVICES; i++) CHECK(!strncmp(streaming_service_logo(i), "https://image.tmdb.org/t/p/", 27), "TMDB logo url");
-  for (int i = 0; i < SB_STREAMING_SERVICES; i++) { const float *uv = streaming_service_logo_uv(i); CHECK(uv[0] >= 0 && uv[1] >= 0 && uv[2] <= 1 && uv[3] <= 1 && uv[2] > uv[0] && uv[3] > uv[1], "logo content bounds valid"); }
-  { const float *nfx = streaming_service_logo_uv(0); CHECK((nfx[2] - nfx[0]) < (nfx[3] - nfx[1]), "Netflix content is tall (fills card height)"); const float *pea = streaming_service_logo_uv(7); CHECK((pea[2] - pea[0]) > 2 * (pea[3] - pea[1]), "Peacock content is a wide wordmark (fills card width)"); }
+  for (int i = 0; i < SB_STREAMING_SERVICES; i++) {
+    const char *rel = streaming_service_logo(i); CHECK(!strncmp(rel, "streaming/", 10), "bundled logo path (no CDN)");
+    char path[160]; snprintf(path, sizeof path, "assets/%s", rel); FILE *f = fopen(path, "rb"); CHECK(f != NULL, "bundled logo asset exists");
+    if (f) { unsigned char hdr[24]; CHECK(fread(hdr, 1, sizeof hdr, f) == sizeof hdr && !memcmp(hdr, "\x89PNG\r\n\x1a\n", 8), "bundled logo is a PNG"); fclose(f); } }
+  { /* bundled crops: Netflix content is tall, Peacock is a wide wordmark */
+    unsigned char h1[24], h2[24]; FILE *f = fopen("assets/streaming/netflix.png", "rb"); CHECK(f && fread(h1, 1, 24, f) == 24, "netflix png readable"); if (f) fclose(f);
+    f = fopen("assets/streaming/peacock.png", "rb"); CHECK(f && fread(h2, 1, 24, f) == 24, "peacock png readable"); if (f) fclose(f);
+    long nw = (h1[16] << 24) | (h1[17] << 16) | (h1[18] << 8) | h1[19], nh = (h1[20] << 24) | (h1[21] << 16) | (h1[22] << 8) | h1[23];
+    long pw2 = (h2[16] << 24) | (h2[17] << 16) | (h2[18] << 8) | h2[19], ph2 = (h2[20] << 24) | (h2[21] << 16) | (h2[22] << 8) | h2[23];
+    CHECK(nw < nh, "Netflix content is tall (fills card height)"); CHECK(pw2 > 2 * ph2, "Peacock content is a wide wordmark (fills card width)"); }
   int netflix = streaming_categories("netflix", cats, CATS_MAX);
   { static const char *const FIRST6[] = { "New Movies", "New Series", "Popular Movies", "Popular Series", "Top Rated Movies", "Top Rated Series" };
     for (int i = 0; i < 6; i++) CHECK(i < netflix && !strcmp(cats[i].name, FIRST6[i]), "provider page category order"); }

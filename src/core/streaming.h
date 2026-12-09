@@ -17,9 +17,8 @@ typedef struct {
 int  streaming_service_count(void);
 const char *streaming_service_name(int i);
 const char *streaming_service_slug(int i);
-const char *streaming_service_logo(int i);          /* TMDB provider logo URL, "" if none */
+const char *streaming_service_logo(int i);          /* bundled tightly-cropped logo asset path ("streaming/<slug>.png") */
 float streaming_card_h(float w);                    /* exact 16:9 provider-card height for a width */
-const float *streaming_service_logo_uv(int i);      /* measured content bounds (u0,v0,u1,v1) inside the logo tile, for contain-fitting the visible logo */
 int  streaming_folder_id(const char *slug, char *out, size_t cap);
 int  streaming_folder_slug(const char *id, char *out, size_t cap);
 
