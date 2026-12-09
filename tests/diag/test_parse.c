@@ -25,9 +25,9 @@ static void test_manifest(void) {
     "\"catalogs\":[{"
       "\"id\":\"top\",\"type\":\"movie\",\"name\":\"Top\",\"extra\":[{"
         "\"name\":\"genre\",\"isRequired\":true,\"options\":[\"Action\",\"Comedy\"],\"optionsLimit\":1"
-      }]},{"
+      "}]},{"
       "\"id\":\"search\",\"type\":\"movie\",\"name\":\"Search\",\"extraSupported\":[\"search\"],\"extraRequired\":[]"
-    }]";
+    "}]}";
   cJSON *m = cJSON_Parse(j); check("manifest parses", m != NULL);
   if (m) {
     const cJSON *res = cJSON_GetObjectItemCaseSensitive(m, "resources");
@@ -55,7 +55,7 @@ static void test_catalog(void) {
     "\"id\":\"tt123\",\"type\":\"movie\",\"name\":\"Film\",\"poster\":\"http://x/poster.jpg\","
     "\"background\":\"http://x/bg.jpg\",\"logo\":\"http://x/logo.png\",\"posterShape\":\"landscape\","
     "\"releaseInfo\":\"2024\",\"runtime\":\"110 min\",\"imdbRating\":8.1"
-  }],\"hasMore\":true}";
+    "}],\"hasMore\":true}";
   cJSON *m = cJSON_Parse(j); check("catalog parses", m != NULL);
   if (m) {
     const cJSON *metas = cJSON_GetObjectItemCaseSensitive(m, "metas");
@@ -88,7 +88,7 @@ static void test_meta(void) {
   const char *j = "{\"meta\":{"
     "\"id\":\"tt123\",\"type\":\"series\",\"name\":\"Show\",\"poster\":\"http://x/p.jpg\","
     "\"videos\":[{\"id\":\"tt123:1:1\",\"season\":1,\"episode\":1,\"name\":\"Pilot\",\"released\":\"2024-01-01\"}],"
-    "\"streams\":[{\"url\":\"http://x/stream.m3u8\",\"name\":\"1080p\",\"behaviorHints\":{\"videoSize\":1234567890,\"videoHash\":\"abcd\"}}]"
+    "\"streams\":[{\"url\":\"http://x/stream.m3u8\",\"name\":\"1080p\",\"behaviorHints\":{\"videoSize\":\"1234567890\",\"videoHash\":\"abcd\"}}]"
   "}}";
   cJSON *m = cJSON_Parse(j); check("meta parses", m != NULL);
   if (m) {
@@ -111,12 +111,7 @@ static void test_meta(void) {
 
 /* a streams answer: {"streams":[...]} with subtitles and proxyHeaders */
 static void test_streams(void) {
-  const char *j = "{\"streams\":[{"
-    "\"url\":\"magnet:?xt=urn:btih:aaaabbbbccccddddeeeeffff0000111122223333&tr=http://tracker/announce\","
-    "\"name\":\"Torrent 1080p\",\"description\":\"title\",\"infoHash\":\"aaaabbbbccccddddeeeeffff0000111122223333\",\"fileIdx\":0,"
-    "\"subtitles\":[{\"lang\":\"eng\",\"url\":\"http://x/sub.srt\",\"label\":\"English\"}],"
-    "\"behaviorHints\":{\"notWebReady\":true,\"bingeGroup\":\"show-s1\",\"proxyHeaders\":{\"request\":{\"User-Agent\":\"x\"}}}"
-  }]}";
+  const char *j = "{\"streams\":[{\"url\":\"magnet:?xt=urn:btih:aaaabbbbccccddddeeeeffff0000111122223333&tr=http://tracker/announce\",\"name\":\"Torrent 1080p\",\"description\":\"title\",\"infoHash\":\"aaaabbbbccccddddeeeeffff0000111122223333\",\"fileIdx\":0,\"subtitles\":[{\"lang\":\"eng\",\"url\":\"http://x/sub.srt\",\"label\":\"English\"}],\"behaviorHints\":{\"notWebReady\":true,\"bingeGroup\":\"show-s1\",\"proxyHeaders\":{\"request\":{\"User-Agent\":\"x\"}}}}]}";
   cJSON *m = cJSON_Parse(j); check("streams parses", m != NULL);
   if (m) {
     const cJSON *streams = cJSON_GetObjectItemCaseSensitive(m, "streams");

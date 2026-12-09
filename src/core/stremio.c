@@ -113,6 +113,22 @@ static unsigned addon_gen(void) {
   if (a) cJSON_ArrayForEach(ad, a) { for (const char *c = js_str(ad, "transportUrl", ""); *c; c++) h = (h ^ (unsigned char)*c) * 16777619u; h = (h ^ '\n') * 16777619u; }
   adGen = h; adGenOk = 1; return h;
 }
+
+static void addon_hash_str(unsigned *h, const char *s) { for (const char *c = s ? s : ""; *c; c++) *h = (*h ^ (unsigned char)*c) * 16777619u; *h = (*h ^ (unsigned char)'\n') * 16777619u; }
+/* Stream-screen cache dependencies, including fields addon_gen intentionally leaves out. */
+unsigned sb_addon_stream_gen(void) {
+  unsigned h = 2166136261u; cJSON *a = sb_addons(); const cJSON *ad;
+  addon_hash_str(&h, sb_user_id());
+  addon_hash_str(&h, profiles_active());
+  h = (h ^ sb_addons_sig()) * 16777619u;
+  if (a) cJSON_ArrayForEach(ad, a) {
+    const cJSON *man = js_obj(ad, "manifest"); char key[300]; sb_addon_key(ad, key, sizeof key); char sk[320]; snprintf(sk, sizeof sk, "adOn_%s", key);
+    addon_hash_str(&h, js_str(ad, "transportUrl", "")); addon_hash_str(&h, js_str(man, "id", "")); addon_hash_str(&h, js_str(man, "name", ""));
+    h = (h ^ (unsigned)(sb_addon_on(ad) != 0)) * 16777619u; addon_hash_str(&h, store_get(sk, "true"));
+    char *printed = cJSON_PrintUnformatted(ad); if (printed) { addon_hash_str(&h, printed); free(printed); }
+  }
+  return h;
+}
 /* an addon can be switched off for one profile (Settings > Addons): that person's choice (adOn_<key>, a person's key
    family: core/store.c), carried to their other devices with their profile (core/profsync.c), never the account's
    addon list. Off, it gives that person no rows, metadata, streams or new episodes */
@@ -1062,11 +1078,51 @@ static void hdr_lines(const cJSON *o, char *out, size_t cap) { /* {"User-Agent":
   out[0] = 0; size_t l = 0; const cJSON *h; if (cJSON_IsObject(o)) cJSON_ArrayForEach(h, o) { if (!cJSON_IsString(h) || !h->string || strpbrk(h->string, "\r\n:") || strpbrk(h->valuestring, "\r\n")) continue; /* no header smuggling */
     int k = snprintf(out + l, cap - l, "%s: %s\n", h->string, h->valuestring); if (k < 0 || (size_t)k >= cap - l) { out[l] = 0; break; } l += (size_t)k; }
 }
+static int hex_digit(int c) {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+static int base32_digit(int c) {
+  if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= '2' && c <= '7') return c - '2' + 26;
+  return -1;
+}
+/* BitTorrent BTIH values may be 40 hexadecimal digits or 32 base32 digits. Normalize either form. */
+static int btih_hex(const char *s, char out[41]) {
+  static const char digits[] = "0123456789abcdef";
+  int i;
+  for (i = 0; i < 40; i++) if (!hex_digit((unsigned char)s[i])) break;
+  if (i == 40) { memcpy(out, s, 40); out[40] = 0; return 1; }
+
+  unsigned char bytes[20]; unsigned accum = 0; int accumBits = 0, at = 0;
+  memset(bytes, 0, sizeof bytes);
+  for (i = 0; i < 32; i++) {
+    int d = base32_digit((unsigned char)s[i]); if (d < 0) return 0;
+    accum = (accum << 5) | (unsigned)d; accumBits += 5;
+    if (accumBits >= 8) { accumBits -= 8; bytes[at++] = (unsigned char)((accum >> accumBits) & 0xffu); accum &= (1u << accumBits) - 1u; }
+  }
+  if (at != 20 || accum != 0) return 0;
+  for (i = 0; i < 20; i++) { out[i * 2] = digits[bytes[i] >> 4]; out[i * 2 + 1] = digits[bytes[i] & 15]; }
+  out[40] = 0; return 1;
+}
 /* a magnet link as the engine's address: its hash and trackers */
 static int magnet_url(const char *m, char *out, size_t cap) {
-  const char *x = strstr(m, "xt=urn:btih:"); if (!x) return 0; x += 12; int n = 0; while (n < 40 && ((x[n] >= '0' && x[n] <= '9') || (x[n] >= 'a' && x[n] <= 'f') || (x[n] >= 'A' && x[n] <= 'F'))) n++; if (n != 40) return 0;
-  int o = snprintf(out, cap, "p2p://%.40s/?", x), nt = 0;
-  for (const char *t = strstr(m, "tr="); t && nt < 12; t = strstr(t + 3, "tr=")) { if (t[-1] != '&' && t[-1] != '?') continue; size_t l = strcspn(t + 3, "&"); if (o + l + 5 < cap) { o += snprintf(out + o, cap - o, "%str=%.*s", nt ? "&" : "", (int)l, t + 3); nt++; } }
+  if (!m || !out || !cap) return 0; out[0] = 0;
+  const char *x = strstr(m, "xt=urn:btih:"); if (!x) return 0; x += 12;
+  int i = 0, hlen = 0;
+  for (i = 0; i < 40 && hex_digit((unsigned char)x[i]); i++) { }
+  if (i == 40) hlen = 40;
+  else { for (i = 0; i < 32 && base32_digit((unsigned char)x[i]) >= 0; i++) { } if (i == 32) hlen = 32; }
+  if (!hlen) return 0; { char after = x[hlen]; if (after && after != '&' && after != '?' && after != '#') return 0; }
+  char hash[41]; if (!btih_hex(x, hash)) return 0;
+  int o = snprintf(out, cap, "p2p://%s/?", hash); if (o < 0 || (size_t)o >= cap) { out[cap - 1] = 0; return 0; }
+  int nt = 0;
+  for (const char *t = strstr(m, "tr="); t; t = strstr(t + 3, "tr=")) {
+    if (t == m || (t[-1] != '&' && t[-1] != '?')) continue;
+    size_t l = strcspn(t + 3, "&"), used = (size_t)o, totalPrefix = 3u + (nt ? 1u : 0u); size_t room;
+    room = cap - used - 1u; /* used < cap */
+    if (l > (size_t)0x7fffffff) continue; if (totalPrefix > room || l > room - totalPrefix) continue;
+    int w = snprintf(out + o, cap - used, "%str=%.*s", nt ? "&" : "", (int)l, t + 3); if (w < 0 || (size_t)w >= cap - used) break; o += w; nt++; }
   return 1;
 }
 int sb_magnet_url(const char *m, char *out, size_t cap) { return magnet_url(m, out, cap); }
@@ -1088,9 +1144,27 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
     fprintf(stderr, "[diag/streams] skip stage=stream_parse addon=%s reason=url_too_long name=%s url_len=%u cap=%u\n", addon, js_str(s, "name", ""), (unsigned)strlen(url), (unsigned)sizeof o->url);
 #endif
     fprintf(stderr, "[streams] %s: a %u-byte address is too long to keep, left out\n", addon, (unsigned)strlen(url)); return 0; } copy_str(o->url, sizeof o->url, url); } /* cut short it would only ever 404 */
-  else if (yt && *yt) snprintf(o->url, sizeof o->url, "ytid:%s", yt); /* played through the trailers' YouTube path */
-  else if (ih && *ih) { const cJSON *fi = cJSON_GetObjectItemCaseSensitive(s, "fileIdx"); int o2 = cJSON_IsNumber(fi) ? snprintf(o->url, sizeof o->url, "p2p://%s/%d?", ih, (int)fi->valuedouble) : snprintf(o->url, sizeof o->url, "p2p://%s/?", ih);
-    const cJSON *src = js_arr(s, "sources"), *t; int nt = 0; if (src) cJSON_ArrayForEach(t, src) { if (nt >= 12 || !cJSON_IsString(t)) continue; if (!strncmp(t->valuestring, "tracker:", 8)) { char e[512]; urlenc(t->valuestring + 8, e, sizeof e); o2 += snprintf(o->url + o2, sizeof o->url - o2, "%str=%s", nt ? "&" : "", e); nt++; } }
+  else if (yt && *yt) { int written = snprintf(o->url, sizeof o->url, "ytid:%s", yt); if (written < 0 || (size_t)written >= sizeof o->url) return 0; } /* played through the trailers' YouTube path */
+  else if (ih && *ih) { const cJSON *fi = cJSON_GetObjectItemCaseSensitive(s, "fileIdx");
+    size_t ihLen = strlen(ih); char hash[41];
+    if ((ihLen != 32 && ihLen != 40) || !btih_hex(ih, hash)) {
+#if defined(SB_DIAG)
+      fprintf(stderr, "[diag/streams] skip stage=stream_parse addon=%s reason=infohash_invalid name=%s\n", addon, js_str(s, "name", ""));
+#endif
+      return 0; }
+    if (fi && !cJSON_IsNull(fi) && !cJSON_IsNumber(fi)) return 0;
+    int hasFileIdx = cJSON_IsNumber(fi), fileIdx = 0;
+    if (hasFileIdx) { double v = fi->valuedouble;
+      if (v < 0.0 || v > 2147483647.0 || v != v || v != (double)(int)v) return 0;
+      fileIdx = (int)v; }
+    int o2 = hasFileIdx ? snprintf(o->url, sizeof o->url, "p2p://%s/%d?", hash, fileIdx) : snprintf(o->url, sizeof o->url, "p2p://%s/?", hash);
+    if (o2 < 0 || (size_t)o2 >= sizeof o->url) return 0;
+    { const cJSON *src = js_arr(s, "sources"), *t; int nt = 0; if (src) cJSON_ArrayForEach(t, src) {
+        if (!cJSON_IsString(t)) continue; if (!strncmp(t->valuestring, "tracker:", 8)) { char e[512]; urlenc(t->valuestring + 8, e, sizeof e);
+          size_t have = (size_t)o2, outCap = sizeof o->url, prefix = nt ? 4u : 3u, el = strlen(e), room;
+          room = outCap - have - 1u; if (prefix > room || el > room - prefix) break; /* checked before append; optional tracker omitted, stream retained */
+          int w = snprintf(o->url + o2, outCap - have, "%str=%s", nt ? "&" : "", e); if (w < 0 || (size_t)w >= outCap - have) break; /* checked snprintf */
+          o2 += w; nt++; } } }
     o->p2p = 1; }
   else if (ext && *ext) copy_str(o->ext, sizeof o->ext, ext); /* a web page (or a stremio:// link): another device opens it */
   else {
@@ -1106,40 +1180,49 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   const cJSON *subs = js_arr(s, "subtitles"); o->nsubs = subs ? cJSON_GetArraySize(subs) : 0; if (o->nsubs) stream_subs_keep(o->url[0] ? o->url : o->ext, subs, addon);
   return 1;
 }
-typedef struct { unsigned tok; int pending, total, cancelled, count, keep; char vid[SB_VID]; StreamPartCb part; StreamDoneCb done; StreamAnsCb ans; void *ud; cJSON *own; } StreamReq;
+typedef struct { unsigned tok; int pending, total, cancelled, count, keep; char type[16]; char vid[SB_VID]; StreamPartCb part; StreamDoneCb done; StreamAnsCb ans; void *ud; cJSON *own; } StreamReq;
 /* an addon's answer asked by Taste's "plays here" check, kept 10 minutes: the stream list opened soon after takes it
    instead of asking that addon again (never older: an addon's links may not last) */
 #define KEPT_N 6
-static struct { char vid[SB_VID]; int idx; Uint32 at; cJSON *arr; unsigned gen; } KEPT[KEPT_N];
-static void kept_put(const char *vid, int idx, const cJSON *arr) { int k = 0; for (int i = 1; i < KEPT_N; i++) if (KEPT[i].at < KEPT[k].at) k = i; cJSON_Delete(KEPT[k].arr); snprintf(KEPT[k].vid, sizeof KEPT[k].vid, "%s", vid); KEPT[k].idx = idx; KEPT[k].at = SDL_GetTicks() | 1; KEPT[k].arr = cJSON_Duplicate(arr, 1); KEPT[k].gen = addon_gen(); }
-static const cJSON *kept_get(const char *vid, int idx) { for (int i = 0; i < KEPT_N; i++) if (KEPT[i].arr && KEPT[i].idx == idx && KEPT[i].gen == addon_gen() && !strcmp(KEPT[i].vid, vid) && SDL_GetTicks() - KEPT[i].at < 600000) return KEPT[i].arr; return NULL; }
-typedef struct { StreamReq *req; int idx; char name[96]; Uint32 at; } StreamPart; /* (at: when it was asked, for the answer's line in the log) */
+static struct { char type[16]; char vid[SB_VID]; int idx; Uint32 at; cJSON *arr; unsigned gen; } KEPT[KEPT_N];
+static void kept_put(const char *type, const char *vid, int idx, const cJSON *arr) { int k = 0; for (int i = 1; i < KEPT_N; i++) if (KEPT[i].at < KEPT[k].at) k = i; cJSON_Delete(KEPT[k].arr); copy_str(KEPT[k].type, sizeof KEPT[k].type, type); copy_str(KEPT[k].vid, sizeof KEPT[k].vid, vid); KEPT[k].idx = idx; KEPT[k].at = SDL_GetTicks() | 1; KEPT[k].arr = cJSON_Duplicate(arr, 1); KEPT[k].gen = sb_addon_stream_gen(); }
+static const cJSON *kept_get(const char *type, const char *vid, int idx) { unsigned gen = sb_addon_stream_gen(); for (int i = 0; i < KEPT_N; i++) if (KEPT[i].arr && KEPT[i].idx == idx && KEPT[i].gen == gen && !strcmp(KEPT[i].type, type ? type : "") && !strcmp(KEPT[i].vid, vid) && SDL_GetTicks() - KEPT[i].at < 600000) return KEPT[i].arr; return NULL; }
+typedef struct { StreamReq *req; int idx, groupIdx; char name[96]; Uint32 at; } StreamPart; /* (at: when it was asked, for the answer's line in the log) */
 static unsigned streamTok;
 static void streams_answer(StreamPart *p, const cJSON *arr) {
   StreamReq *r = p->req; const cJSON *s;
-  StreamGroup g; copy_str(g.name, sizeof g.name, p->name); int na = arr ? cJSON_GetArraySize(arr) : 0; if (!r->ans && na > 40) na = 40; /* the best-stream pick reads all of them, as the web does: a 4K-first addon lists its 1080p files late */
+  StreamGroup g; copy_str(g.name, sizeof g.name, p->name); int na = arr ? cJSON_GetArraySize(arr) : 0; /* read every valid stream */
 #if defined(SB_DIAG)
-  int diag_raw_n = arr ? cJSON_GetArraySize(arr) : 0, diag_attempted = 0, diag_arr_present = arr ? 1 : 0;
+  int diag_raw_n = na, diag_attempted = 0, diag_arr_present = arr ? 1 : 0;
 #endif
-  g.items = calloc(na ? na : 1, sizeof(Stream)); g.n = 0;
+  g.n = 0; g.items = NULL; {
+    size_t allocN = na > 0 ? (size_t)na : 1u;
+    if (na < 0 || allocN > (size_t)-1 / sizeof(Stream)) { fprintf(stderr, "[addon] streams from %s: invalid response size, no streams retained from this Add-on\n", p->name); return; }
+    g.items = calloc(allocN, sizeof(Stream));
+    if (!g.items) { fprintf(stderr, "[addon] streams from %s: out of memory, no streams retained from this Add-on\n", p->name);
+#if defined(SB_DIAG)
+      fprintf(stderr, "[diag/streams] skipped stage=streams_answer addon=%s reason=calloc_failed raw=%d\n", p->name, na);
+#endif
+      return; } }
   if (arr) cJSON_ArrayForEach(s, arr) {
-    if (g.n >= na) {
-#if defined(SB_DIAG)
-      fprintf(stderr, "[diag/streams] skip stage=streams_answer addon=%s reason=na_cap attempted=%d raw=%d na=%d\n", p->name, diag_attempted, diag_raw_n, na);
-#endif
-      break; }
+    if (g.n >= na) break; /* cannot happen: one output slot was reserved per raw entry */
 #if defined(SB_DIAG)
     diag_attempted++;
 #endif
     if (stream_parse(&g.items[g.n], s, p->name)) g.n++; }
 #if defined(SB_DIAG)
   fprintf(stderr, "[diag/streams_answer] %s: raw=%d, parsed=%d, rejected=%d, limit_applied=%s, r->ans=%s, final_na=%d, arr_present=%d, attempted=%d, skipped_due_na_cap=%d, total_so_far=%d\n",
-    p->name, diag_raw_n, g.n, diag_attempted - g.n, (!r->ans && diag_raw_n > 40) ? "yes" : "no", r->ans ? "yes" : "no", na, diag_arr_present, diag_attempted, diag_raw_n - diag_attempted, r->total + g.n);
-  if (diag_raw_n - diag_attempted > 0) fprintf(stderr, "[diag/streams] skipped stage=streams_answer addon=%s count=%d reason=na_cap\n", p->name, diag_raw_n - diag_attempted);
+    p->name, diag_raw_n, g.n, diag_attempted - g.n, "no", r->ans ? "yes" : "no", na, diag_arr_present, diag_attempted, diag_raw_n - diag_attempted, (g.n <= 0x7fffffff - r->total ? r->total + g.n : r->total));
   if (diag_attempted - g.n > 0) fprintf(stderr, "[diag/streams] skipped stage=streams_answer addon=%s count=%d reason=stream_parse_rejected\n", p->name, diag_attempted - g.n);
-  if (g.n == 0) fprintf(stderr, "[diag/streams] skipped stage=streams_answer addon=%s count=%d reason=%s\n", p->name, diag_raw_n, diag_raw_n ? "all_attempted_rejected_or_na_cap" : diag_arr_present ? "empty_streams_array" : "no_streams_array");
+  if (g.n == 0) fprintf(stderr, "[diag/streams] skipped stage=streams_answer addon=%s count=%d reason=%s\n", p->name, diag_raw_n, diag_raw_n ? "all_attempted_rejected" : diag_arr_present ? "empty_streams_array" : "no_streams_array");
 #endif
-  r->total += g.n; if (g.n) r->part(&g, p->idx, r->ud); else free(g.items);
+  int total_overflow = g.n > 0x7fffffff - r->total;
+  if (total_overflow) fprintf(stderr, "[addon] streams from %s: total stream count overflow; this Add-on's %d valid streams remain passed for storage but the aggregate count cannot increase\n", p->name, g.n);
+  else r->total += g.n;
+#if defined(SB_DIAG)
+  fprintf(stderr, "[diag/streams] total_check addon=%s incoming=%d total_overflow=%d\n", p->name, g.n, total_overflow);
+#endif
+  if (g.n) r->part(&g, p->groupIdx, r->ud); else free(g.items);
 }
 static void stream_part_done(StreamPart *p) {
   StreamReq *r = p->req;
@@ -1161,7 +1244,7 @@ static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
       fprintf(stderr, "[diag/streams] on_streams addon=%s outcome=rejected reason=%s http_status=%d ok2=%d json=%d body_bytes=%u\n", p->name, !ok2 ? (st > 0 ? "http_error" : st == -1 ? "cancelled" : "no_answer") : "not_json", st, ok2, j ? 1 : 0, (unsigned)n);
 #endif
     }
-    else { const cJSON *a = js_arr(j, "streams"); fprintf(stderr, "[addon] streams from %s: %d (%u ms)\n", p->name, a ? cJSON_GetArraySize(a) : 0, ms); if (r->keep && a) kept_put(r->vid, p->idx, a);
+    else { const cJSON *a = js_arr(j, "streams"); fprintf(stderr, "[addon] streams from %s: %d (%u ms)\n", p->name, a ? cJSON_GetArraySize(a) : 0, ms); if (r->keep && a) kept_put(r->type, r->vid, p->idx, a);
 #if defined(SB_DIAG)
       fprintf(stderr, "[diag/streams] on_streams addon=%s outcome=json raw=%d streams_array_present=%d http_status=%d body_bytes=%u\n", p->name, a ? cJSON_GetArraySize(a) : 0, a ? 1 : 0, st, (unsigned)n);
 #endif
@@ -1172,14 +1255,14 @@ static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
 #endif
   stream_part_done(p);
 }
-/* a title's own video streams (meta.videos[].streams): they replace the addons' for that video, as the official apps do */
+/* a title's own video streams (meta.videos[].streams), rendered alongside eligible Add-on streams */
 static const cJSON *video_streams(const char *type, const char *vid) {
   unsigned g = addon_gen();
   for (int i = 0; i < 40; i++) { const cJSON *m = metaMem[i].meta; if (!m || metaMem[i].gen != g || strncmp(metaMem[i].key, type, strlen(type)) || metaMem[i].key[strlen(type)] != '_') continue;
     const cJSON *v; cJSON_ArrayForEach(v, js_arr(m, "videos")) if (!strcmp(js_str(v, "id", ""), vid)) { const cJSON *ss = js_arr(v, "streams"); if (ss && cJSON_GetArraySize(ss)) return ss; } }
   return NULL;
 }
-static void on_kept_streams(int st, const unsigned char *b, size_t n, void *ud) { (void)st; (void)b; (void)n; StreamPart *p = ud; if (!p->req->cancelled) { const cJSON *a = kept_get(p->req->vid, p->idx); fprintf(stderr, "[addon] streams from %s: %d (kept from the check)\n", p->name, a ? cJSON_GetArraySize(a) : 0); streams_answer(p, a); } stream_part_done(p); }
+static void on_kept_streams(int st, const unsigned char *b, size_t n, void *ud) { (void)st; (void)b; (void)n; StreamPart *p = ud; if (!p->req->cancelled) { const cJSON *a = kept_get(p->req->type, p->req->vid, p->idx); fprintf(stderr, "[addon] streams from %s: %d (kept from the check)\n", p->name, a ? cJSON_GetArraySize(a) : 0); streams_answer(p, a); } stream_part_done(p); }
 static void on_own_streams(int st, const unsigned char *b, size_t n, void *ud) { (void)st; (void)b; (void)n; StreamPart *p = ud; if (!p->req->cancelled) streams_answer(p, p->req->own); stream_part_done(p); }
 unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, void *ud) { return sb_streams_ex(type, vid, part, done, NULL, ud); }
 static unsigned streams_req(const char *type, const char *vid, int only, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans, void *ud);
@@ -1188,30 +1271,43 @@ unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPart
 static int probeNext; /* (the next request is the check's: its answers kept) */
 unsigned sb_streams_probe(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud) { probeNext = 1; unsigned t = streams_req(type, vid, which, part, done, NULL, ud); probeNext = 0; return t; }
 int sb_stream_addons(const char *type, const char *vid, char (*names)[96], int max) {
-  if (video_streams(type, vid)) { if (max > 0) copy_str(names[0], 96, T("This title")); return max > 0; }
-  cJSON *a = sb_addons(); const cJSON *ad; int n = 0;
+  if (!names || max <= 0) return 0; int n = 0;
+  if (video_streams(type, vid)) copy_str(names[n++], 96, T("This title"));
+  cJSON *a = sb_addons(); const cJSON *ad;
   if (a) cJSON_ArrayForEach(ad, a) { if (n >= max) break; if (!addon_serves(ad, "stream", type, vid)) continue; copy_str(names[n++], 96, addon_name(ad)); }
   return n;
 }
 /* only >= 0: that one of the addons serving the video (in the user's order), alone */
 static unsigned streams_req(const char *type, const char *vid, int only, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans, void *ud) {
-  cJSON *a = sb_addons(); StreamReq *r = calloc(1, sizeof *r); r->tok = ++streamTok; r->part = part; r->done = done; r->ans = ans; r->ud = ud; r->keep = probeNext; copy_str(r->vid, sizeof r->vid, vid);
-  const cJSON *own = video_streams(type, vid);
-  if (own && only > 0) own = NULL, a = NULL; /* (its own list is the one group) */
-  if (own) { r->own = cJSON_Duplicate(own, 1); StreamPart *p = calloc(1, sizeof *p); p->req = r; copy_str(p->name, sizeof p->name, T("This title")); r->pending = r->count = 1;
-    net_file("", on_own_streams, p); return r->tok; } /* (a file that is not there: answered on the next frame, never inside this call) */
+  cJSON *a = sb_addons(); StreamReq *r = calloc(1, sizeof *r);
+  if (!r) { fprintf(stderr, "[addon] streams request: out of memory; no Add-on was requested\n"); return 0; }
+  r->tok = ++streamTok; r->part = part; r->done = done; r->ans = ans; r->ud = ud; r->keep = probeNext; copy_str(r->type, sizeof r->type, type); copy_str(r->vid, sizeof r->vid, vid);
+  const cJSON *own = video_streams(type, vid); int outIdx = 0;
+  if (own && only == 0) { /* title-local only, when this caller explicitly picks it */
+    r->own = cJSON_Duplicate(own, 1); StreamPart *p = r->own ? calloc(1, sizeof *p) : NULL;
+    if (!r->own || !p) { fprintf(stderr, "[addon] streams from This title: out of memory; no streams retained from this Add-on\n"); if (p) free(p); cJSON_Delete(r->own); r->own = NULL; done(0, ud); free(r); return 0; }
+    p->req = r; p->groupIdx = outIdx++; copy_str(p->name, sizeof p->name, T("This title")); r->pending = r->count = 1; net_file("", on_own_streams, p); return r->tok; }
+  if (own && only > 0) a = NULL; /* explicitly choose network Add-ons only; title-local cannot satisfy a per-network-Add-on selection */
+  if (own && only < 0) { /* title-local + every eligible network Add-on; title-local does not suppress retrieval */
+    r->own = cJSON_Duplicate(own, 1); StreamPart *p = r->own ? calloc(1, sizeof *p) : NULL;
+    if (!r->own || !p) { fprintf(stderr, "[addon] streams from This title: out of memory; title-local streams skipped, enabled Add-ons still requested\n"); if (p) free(p); cJSON_Delete(r->own); r->own = NULL; }
+    else { p->req = r; p->groupIdx = outIdx++; p->idx = 0; copy_str(p->name, sizeof p->name, T("This title")); r->pending++; net_file("", on_own_streams, p); } }
   int idx = 0; const cJSON *ad;
   if (a) cJSON_ArrayForEach(ad, a) { if (!addon_serves(ad, "stream", type, vid)) {
 #if defined(SB_DIAG)
       fprintf(stderr, "[diag/streams] skipped stage=streams_req addon=%s reason=addon_serves type=%s vid=%s\n", addon_name(ad), type, vid);
 #endif
       continue; } if (only >= 0 && idx != only) { idx++; continue; }
-    StreamPart *p = calloc(1, sizeof *p); p->req = r; p->idx = idx++; p->at = SDL_GetTicks(); copy_str(p->name, sizeof p->name, addon_name(ad));
-    char base[SB_ADDON_BASE], url[SB_ADDON_REQ], aq[SB_ADDON_Q]; addon_base(ad, base, sizeof base); addon_query(ad, aq, sizeof aq); addon_url(url, sizeof url, base, "stream", type, vid, NULL); addon_q_add(url, sizeof url, aq);
+    StreamPart *p = calloc(1, sizeof *p);
+    if (!p) { fprintf(stderr, "[addon] streams from %s: out of memory; this Add-on was skipped, other Add-ons still requested\n", addon_name(ad)); idx++; continue; }
+    p->req = r; p->idx = idx++; p->groupIdx = outIdx++; p->at = SDL_GetTicks(); copy_str(p->name, sizeof p->name, addon_name(ad));
+    char base[SB_ADDON_BASE], url[SB_ADDON_REQ], aq[SB_ADDON_Q]; addon_base(ad, base, sizeof base); addon_query(ad, aq, sizeof aq); addon_url(url, sizeof url, base, "stream", type, vid, NULL);
+    { size_t used = strlen(url); if (used >= sizeof url || used < 5u || strcmp(url + used - 5u, ".json")) { fprintf(stderr, "[addon] streams from %s: request path does not fit; this Add-on was skipped, other Add-ons still requested\n", p->name); free(p); continue; }
+      if (aq[0]) { size_t extra = strlen(aq); if (extra > sizeof url - used - 1u) { fprintf(stderr, "[addon] streams from %s: request query does not fit; this Add-on was skipped, other Add-ons still requested\n", p->name); free(p); continue; } addon_q_add(url, sizeof url, aq); } }
 #if defined(SB_DIAG)
     addon_diag(ad, "stream");
 #endif
-    r->pending++; if (!r->keep && kept_get(vid, p->idx)) { net_file("", on_kept_streams, p); continue; } /* (just asked by the check: its answer, on the next frame) */
+    r->pending++; if (!r->keep && kept_get(type, vid, p->idx)) { net_file("", on_kept_streams, p); continue; } /* (just asked by the check: its answer, on the next frame) */
     net_get_timeout(url, 60000, on_streams, p); } /* slow debrid addons and on-demand scrapers can take 20-50 s: the official apps wait as long */
   r->count = r->pending; if (!r->pending) { done(0, ud); free(r); return 0; }
   if (ans) ans(r->pending, r->count, ud); /* (how many were asked, at once: a wait can say how many are left from its start) */

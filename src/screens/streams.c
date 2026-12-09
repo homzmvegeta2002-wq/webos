@@ -22,11 +22,6 @@
 #include "core/stremio.h"
 #include "core/json.h"
 
-#define MAXG 24
-#define MAXITEMS 151
-#define PER_ADDON 150  /* an addon's own chip lists this many of its streams (40 before: an aggregator's later ones were never seen) */
-#define PER_ALL 40     /* "All" takes this many from each addon, as before: one big addon never fills it */
-#define STORE_MAX 1000 /* streams kept for the sheet in all, each about 6.6 KB: a pile of big addons stays within a few MB */
 #define SW 960.0f          /* the sheet */
 #define PADX 52.0f
 #define LW (SW - 2 * PADX) /* its content */
@@ -38,12 +33,12 @@ enum { R_PLAIN, R_RESUME, R_BEST };
 typedef struct { char name[96]; Stream *items; int n; int resume; } Group;
 static struct {
   int open, zone; /* 0 list, 1 chips */ Tween x, op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */ Tween out; int closing; SGlass glass;
-  Group groups[MAXG]; int ng; unsigned tok; int loading; double t; char key[160];
+  Group *groups; int ng, groupsCap; unsigned tok; int loading; double t; char key[160]; unsigned cacheGen;
   char type[16], id[SB_ID], vid[SB_VID], title[256], ep[400];
-  int filter, chipIdx; int chips[MAXG + 1]; int nchips; QT chipsX;
-  const Stream *items[MAXITEMS]; int itemGroup[MAXITEMS], kind[MAXITEMS]; int n, idx; QT listY; Nudge nudge; FPill pill;
-  float itemH[MAXITEMS], itemY[MAXITEMS], headY[MAXITEMS]; int laid; double nwAt[MAXITEMS]; double enterAt; /* the rows rise in one after another from here (opening, a new filter) */
-  const Stream *seen[MAXITEMS]; int nseen; char bestSum[192], resumeSum[192]; int bestShown;
+  int filter, chipIdx; int *chips; int nchips, chipsCap; QT chipsX;
+  const Stream **items; int *itemGroup, *kind; int n, idx; QT listY; Nudge nudge; FPill pill; int renderedCap;
+  float *itemH, *itemY, *headY; int laid; double *nwAt; double enterAt; /* the rows rise in one after another from here (opening, a new filter) */
+  const Stream **seen; int nseen, seenCap; char bestSum[192], resumeSum[192]; int bestShown;
   /* the tabs: the focus highlight and the current tab's underline glide from tab to tab (in the row's own x) */
   FPill chipPill; QT ulX, ulW; int ulOn;
   Tween phA, msgA, spA; /* the waiting rows, the "none" words and the spinner fade in and out (never pop) */
@@ -51,85 +46,144 @@ static struct {
   /* the best pick: where the focus came to rest (its hint after 3 s), OK held on it, its details panel */
   double restAt; int restKey; int holding, swelled; double holdAt; int info; Tween infoK; QT infoY; float infoH, infoW, infoFrom[4], infoTo[4]; const Stream *infoS; SGlass pglass;
   /* measured once, not per frame: each row's header line (in layout), the chips' words and widths (chipsLaid), the total */
-  char nm[MAXITEMS][600]; int total, chipsLaid; char chLbl[MAXG + 1][120], chCnt[MAXG + 1][12]; float chW[MAXG + 1]; unsigned chLg;
+  char (*nm)[600]; int total, chipsLaid; char (*chLbl)[120], (*chCnt)[12]; float *chW; unsigned chLg;
 } S;
 int streams_open(void) { return S.open; }
-static void count_redo(void) { int n = 0; for (int g = 0; g < S.ng; g++) if (!S.groups[g].resume) n += S.groups[g].n; S.total = n; S.chipsLaid = 0; }
+static int stream_count_sum(int nonResumeOnly, int *overflow) { int n = 0; *overflow = 0; for (int g = 0; g < S.ng; g++) { if (nonResumeOnly && S.groups[g].resume) continue; int v = S.groups[g].n; if (v < 0 || v > 0x7fffffff - n) { *overflow = 1; break; } n += v; } return n; }
+static void count_redo(void) { int overflow = 0; int n = stream_count_sum(1, &overflow); if (overflow) { fprintf(stderr, "[streams] rendered stream count overflow; retained streams remain in Add-on groups\n"); n = 0; } S.total = n; S.chipsLaid = 0; }
 static int count(void) { return S.total; }
-static void groups_clear(void) { for (int g = 0; g < S.ng; g++) free(S.groups[g].items); memset(S.groups, 0, sizeof S.groups); S.ng = 0; count_redo(); }
+static void groups_clear(void) { for (int g = 0; g < S.ng; g++) free(S.groups[g].items); free(S.groups); S.groups = NULL; S.ng = 0; S.groupsCap = 0; count_redo(); }
+static int groups_reserve(int need) {
+  if (need < 0) return 0; if (need <= S.groupsCap) return 1;
+  if ((size_t)need > (size_t)-1 / sizeof *S.groups) return 0;
+  int newcap = need; int oldcap = S.groupsCap;
+  Group *newGroups = realloc(S.groups, (size_t)newcap * sizeof *S.groups); if (!newGroups) return 0; S.groups = newGroups;
+  memset(S.groups + oldcap, 0, (size_t)(newcap - oldcap) * sizeof *S.groups); S.groupsCap = newcap; return 1;
+}
+
+static int chips_reserve(int need) {
+  if (need < 0) return 0; if (need <= S.chipsCap) return 1;
+  if ((size_t)need > (size_t)-1 / sizeof *S.chips || (size_t)need > (size_t)-1 / sizeof *S.chLbl ||
+      (size_t)need > (size_t)-1 / sizeof *S.chCnt || (size_t)need > (size_t)-1 / sizeof *S.chW) return 0;
+  int *newChips = malloc((size_t)need * sizeof *S.chips); char (*newLbl)[120] = malloc((size_t)need * sizeof *S.chLbl);
+  char (*newCnt)[12] = malloc((size_t)need * sizeof *S.chCnt); float *newW = malloc((size_t)need * sizeof *S.chW);
+  if (!newChips || !newLbl || !newCnt || !newW) { free(newChips); free(newLbl); free(newCnt); free(newW); return 0; }
+  if (S.chipsCap > 0) { memcpy(newChips, S.chips, (size_t)S.chipsCap * sizeof *S.chips); memcpy(newLbl, S.chLbl, (size_t)S.chipsCap * sizeof *S.chLbl); memcpy(newCnt, S.chCnt, (size_t)S.chipsCap * sizeof *S.chCnt); memcpy(newW, S.chW, (size_t)S.chipsCap * sizeof *S.chW); }
+  free(S.chips); free(S.chLbl); free(S.chCnt); free(S.chW); S.chips = newChips; S.chLbl = newLbl; S.chCnt = newCnt; S.chW = newW; S.chipsCap = need; return 1;
+}
+
 static void render_chips(void) { S.chipsLaid = 0;
-  int curG = S.chipIdx < S.nchips ? S.chips[S.chipIdx] : -1; S.nchips = 0; S.chips[S.nchips++] = -1;
+  int curG = S.chipIdx < S.nchips ? S.chips[S.chipIdx] : -1;
+  if (S.ng == 0x7fffffff || !chips_reserve(S.ng + 1)) { fprintf(stderr, "[streams] addon-tab allocation failed\n"); return; }
+  S.nchips = 0; S.chips[S.nchips++] = -1;
   for (int g = 0; g < S.ng; g++) if (S.groups[g].n && !S.groups[g].resume) S.chips[S.nchips++] = g;
   int k = 0; for (int i = 0; i < S.nchips; i++) if (S.chips[i] == curG) k = i; S.chipIdx = k;
 }
 static int was_seen(const Stream *s) { for (int i = 0; i < S.nseen; i++) if (S.seen[i] == s) return 1; return 0; }
+static int rendered_reserve(int need) {
+  if (need < 0) return 0; if (need <= S.renderedCap) return 1;
+  int newcap = need; size_t unit;
+  unit = sizeof *S.items; if ((size_t)newcap > (size_t)-1 / unit) return 0;
+  unit = sizeof *S.itemGroup; if ((size_t)newcap > (size_t)-1 / unit) return 0;
+  unit = sizeof *S.kind; if ((size_t)newcap > (size_t)-1 / unit) return 0;
+  unit = sizeof *S.itemH; if ((size_t)newcap > (size_t)-1 / unit) return 0;
+  unit = sizeof *S.itemY; if ((size_t)newcap > (size_t)-1 / unit) return 0;
+  unit = sizeof *S.headY; if ((size_t)newcap > (size_t)-1 / unit) return 0;
+  unit = sizeof *S.nwAt; if ((size_t)newcap > (size_t)-1 / unit) return 0;
+  unit = sizeof *S.nm; if ((size_t)newcap > (size_t)-1 / unit) return 0;
+
+  int oldcap = S.renderedCap;
+  const Stream **newItems = malloc((size_t)newcap * sizeof *S.items); int *newGroup = malloc((size_t)newcap * sizeof *S.itemGroup);
+  int *newKind = malloc((size_t)newcap * sizeof *S.kind); float *newH = malloc((size_t)newcap * sizeof *S.itemH); float *newY = malloc((size_t)newcap * sizeof *S.itemY);
+  float *newHead = malloc((size_t)newcap * sizeof *S.headY); double *newNw = malloc((size_t)newcap * sizeof *S.nwAt); char (*newNm)[600] = malloc((size_t)newcap * sizeof *S.nm);
+  if (!newItems || !newGroup || !newKind || !newH || !newY || !newHead || !newNw || !newNm) { free(newItems); free(newGroup); free(newKind); free(newH); free(newY); free(newHead); free(newNw); free(newNm); return 0; }
+  if (oldcap > 0) { memcpy(newItems, S.items, (size_t)oldcap * sizeof *S.items); memcpy(newGroup, S.itemGroup, (size_t)oldcap * sizeof *S.itemGroup); memcpy(newKind, S.kind, (size_t)oldcap * sizeof *S.kind); memcpy(newH, S.itemH, (size_t)oldcap * sizeof *S.itemH); memcpy(newY, S.itemY, (size_t)oldcap * sizeof *S.itemY); memcpy(newHead, S.headY, (size_t)oldcap * sizeof *S.headY); memcpy(newNw, S.nwAt, (size_t)oldcap * sizeof *S.nwAt); memcpy(newNm, S.nm, (size_t)oldcap * sizeof *S.nm); }
+  free(S.items); free(S.itemGroup); free(S.kind); free(S.itemH); free(S.itemY); free(S.headY); free(S.nwAt); free(S.nm);
+  S.items = newItems; S.itemGroup = newGroup; S.kind = newKind; S.itemH = newH; S.itemY = newY; S.headY = newHead; S.nwAt = newNw; S.nm = newNm; S.renderedCap = newcap; return 1;
+}
+
 static void rebuild(void) {
   const Stream *sel = S.idx < S.n ? S.items[S.idx] : NULL; int selKind = S.idx < S.n ? S.kind[S.idx] : 0; double now = app_now();
-  int n = 0; double nw[MAXITEMS];
-  for (int g = 0; g < S.ng && n < MAXITEMS - 1; g++) { if (!S.groups[g].n) continue; if (S.filter >= 0 && g != S.filter) continue;
-    int lim = S.filter >= 0 || S.groups[g].n < PER_ALL ? S.groups[g].n : PER_ALL;
-    for (int i = 0; i < lim && n < MAXITEMS - 1; i++) { const Stream *s = &S.groups[g].items[i]; S.items[n] = s; S.itemGroup[n] = g; S.kind[n] = S.groups[g].resume ? R_RESUME : R_PLAIN;
-      nw[n] = was_seen(s) ? 0 : now; n++; } } /* rows new to the list fade in (never pop) */
+  int n = 0;
+  for (int g = 0; g < S.ng; g++) { if (!S.groups[g].n) continue; if (S.filter >= 0 && g != S.filter) continue;
+    if (S.groups[g].n > 0x7fffffff - n) { fprintf(stderr, "[streams] rendered stream count overflow; retained streams remain in Add-on groups\n"); S.n = 0; S.infoS = NULL; return; } n += S.groups[g].n; }
+  if (n == 0x7fffffff) { fprintf(stderr, "[streams] rendered stream count overflow; retained streams remain in Add-on groups\n"); S.n = 0; S.infoS = NULL; return; }
+  if (!rendered_reserve(n + 1)) { fprintf(stderr, "[streams] rendered list allocation failed for %d streams; retained streams remain in Add-on groups\n", n); S.n = 0; S.infoS = NULL; return; }
+
+  int sourceCount = n; n = 0; double *nwHeap = malloc((size_t)(sourceCount + 1) * sizeof *nwHeap);
+  int nwOwned = nwHeap != NULL; double *nw = nwOwned ? nwHeap : NULL; /* animation state, never source streams */
+
+  for (int g = 0; g < S.ng; g++) { if (!S.groups[g].n) continue; if (S.filter >= 0 && g != S.filter) continue;
+    int lim = S.groups[g].n;
+    for (int i = 0; i < lim; i++) { const Stream *s = &S.groups[g].items[i]; S.items[n] = s; S.itemGroup[n] = g; S.kind[n] = S.groups[g].resume ? R_RESUME : R_PLAIN;
+      if (nwOwned) nw[n] = was_seen(s) ? 0 : now; n++; } } /* rows new to the list fade in (never pop) */
   /* best stream on: the pick for this TV right after the resume row */
-  if (best_on() && S.filter < 0 && n) { const Stream *list[MAXITEMS]; int m = 0; for (int i = 0; i < n; i++) if (S.kind[i] == R_PLAIN) list[m++] = S.items[i];
-    BestRate r; const Stream *b = m ? best_pick(list, m, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, &r) : NULL;
-    if (b) { int at = S.kind[0] == R_RESUME ? 1 : 0; memmove(S.items + at + 1, S.items + at, (n - at) * sizeof *S.items); memmove(S.itemGroup + at + 1, S.itemGroup + at, (n - at) * sizeof *S.itemGroup);
-      memmove(S.kind + at + 1, S.kind + at, (n - at) * sizeof *S.kind); memmove(nw + at + 1, nw + at, (n - at) * sizeof *nw);
-      S.items[at] = b; S.itemGroup[at] = -1; S.kind[at] = R_BEST; nw[at] = S.bestShown || was_seen(b) ? 0 : now; S.bestShown = 1; n++;
-      snprintf(S.bestSum, sizeof S.bestSum, "%s", r.sum); } }
-  for (int i = 0; i < n; i++) { if (nw[i] == 0) { /* kept rows keep their fade */ int k = -1; for (int j = 0; j < S.n; j++) if (S.items[j] == S.items[i] && S.kind[j] == S.kind[i]) { k = j; break; } S.nwAt[i] = k >= 0 ? S.nwAt[k] : 0; } else S.nwAt[i] = nw[i]; }
-  S.n = n; S.nseen = 0; for (int i = 0; i < n && S.nseen < MAXITEMS; i++) S.seen[S.nseen++] = S.items[i];
+  if (best_on() && S.filter < 0 && n) { const Stream **list = malloc((size_t)n * sizeof *list); int m = 0;
+    if (!list) { fprintf(stderr, "[streams] best-pick scratch allocation failed; all source streams retained\n"); }
+    else { for (int i = 0; i < n; i++) if (S.kind[i] == R_PLAIN) list[m++] = S.items[i];
+      BestRate r; const Stream *b = m ? best_pick(list, m, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, &r) : NULL; free(list);
+      if (b) { int at = S.kind[0] == R_RESUME ? 1 : 0; memmove(S.items + at + 1, S.items + at, (size_t)(n - at) * sizeof *S.items); memmove(S.itemGroup + at + 1, S.itemGroup + at, (size_t)(n - at) * sizeof *S.itemGroup);
+        memmove(S.kind + at + 1, S.kind + at, (size_t)(n - at) * sizeof *S.kind); if (nwOwned) { memmove(nw + at + 1, nw + at, (size_t)(n - at) * sizeof *nw); nw[at] = S.bestShown || was_seen(b) ? 0 : now; }
+        S.items[at] = b; S.itemGroup[at] = -1; S.kind[at] = R_BEST; S.bestShown = 1; n++;
+        snprintf(S.bestSum, sizeof S.bestSum, "%s", r.sum); } } }
+  for (int i = 0; i < n; i++) { if (!nwOwned) { S.nwAt[i] = 0; }
+    else if (nw[i] == 0) { /* kept rows keep their fade */ int k = -1; for (int j = 0; j < S.n; j++) if (S.items[j] == S.items[i] && S.kind[j] == S.kind[i]) { k = j; break; } S.nwAt[i] = k >= 0 ? S.nwAt[k] : 0; } else S.nwAt[i] = nw[i]; }
+  if (nwOwned) { free(nw); } else { /* no scratch: source rendering kept; animation restarts */ }
+  S.n = n; S.nseen = 0;
+  if (n > 0 && (size_t)n > (size_t)-1 / sizeof *S.seen) { fprintf(stderr, "[streams] seen-list size overflow\n"); }
+  else if (n > 0) { const Stream **newSeen = realloc(S.seen, (size_t)n * sizeof *S.seen); if (newSeen) { S.seen = newSeen; S.seenCap = n; } }
+  if (S.seen) { S.nseen = n < S.seenCap ? n : S.seenCap; for (int i = 0; i < S.nseen; i++) S.seen[i] = S.items[i]; }
 #if defined(SB_DIAG)
   {
-    int diag_stored = 0, diag_rendered_plain = 0, diag_rendered_best = 0, diag_rendered_resume = 0, diag_total_recomputed = 0;
-    for (int g = 0; g < S.ng; g++) { diag_stored += S.groups[g].n; if (!S.groups[g].resume) diag_total_recomputed += S.groups[g].n; }
+    int diag_rendered_plain = 0, diag_rendered_best = 0, diag_rendered_resume = 0, diag_overflow_stored = 0, diag_overflow_total = 0;
+    int diag_stored = stream_count_sum(0, &diag_overflow_stored); int diag_total_recomputed = stream_count_sum(1, &diag_overflow_total);
     for (int i = 0; i < S.n; i++) { if (S.kind[i] == R_BEST) diag_rendered_best++; else if (S.kind[i] == R_RESUME) diag_rendered_resume++; else diag_rendered_plain++; }
-    fprintf(stderr, "[diag/rebuild] filter=%d total=%d total_recomputed=%d stored=%d n=%d rendered=%d rendered_plain=%d rendered_best=%d rendered_resume=%d rendered_sources=%d groups=%d pend=%d asked=%d loading=%d PER_ADDON=%d PER_ALL=%d STORE_MAX=%d MAXITEMS=%d MAXG=%d\n",
-      S.filter, S.total, diag_total_recomputed, diag_stored, S.n, S.n, diag_rendered_plain, diag_rendered_best, diag_rendered_resume, diag_rendered_plain + diag_rendered_best + diag_rendered_resume, S.ng, S.pend, S.asked, S.loading, PER_ADDON, PER_ALL, STORE_MAX, MAXITEMS, MAXG);
+    fprintf(stderr, "[diag/rebuild] filter=%d total=%d total_recomputed=%d stored=%d n=%d rendered=%d rendered_plain=%d rendered_best=%d rendered_resume=%d rendered_sources=%d groups=%d renderedCap=%d pend=%d asked=%d loading=%d diag_overflow_stored=%d diag_overflow_total=%d\n",
+      S.filter, S.total, diag_total_recomputed, diag_stored, S.n, S.n, diag_rendered_plain, diag_rendered_best, diag_rendered_resume, S.n, S.ng, S.renderedCap, S.pend, S.asked, S.loading, diag_overflow_stored, diag_overflow_total);
     for (int g = 0; g < S.ng; g++) {
-      const char *diag_name = S.groups[g].name[0] ? S.groups[g].name : "Addon"; int diag_g_n = S.groups[g].n; int diag_lim = S.filter >= 0 || diag_g_n < PER_ALL ? diag_g_n : PER_ALL;
-      fprintf(stderr, "[diag/rebuild] group=%d addon=%s stored=%d lim=%d resume=%d\n", g, diag_name, diag_g_n, diag_lim, S.groups[g].resume);
+      const char *diag_name = S.groups[g].name[0] ? S.groups[g].name : "Addon"; int diag_g_n = S.groups[g].n;
+      fprintf(stderr, "[diag/rebuild] group=%d addon=%s stored=%d lim=%d resume=%d\n", g, diag_name, diag_g_n, diag_g_n, S.groups[g].resume);
     }
-    {
-      int diag_n = 0;
-      for (int g = 0; g < S.ng; g++) { int diag_g_n = S.groups[g].n; const char *diag_name = S.groups[g].name[0] ? S.groups[g].name : "Addon";
-        if (!diag_g_n) { fprintf(stderr, "[diag/streams] skip stage=rebuild scope=group group=%d addon=%s reason=empty count=0\n", g, diag_name); continue; }
-        if (S.filter >= 0 && g != S.filter) { for (int i = 0; i < diag_g_n; i++) fprintf(stderr, "[diag/streams] skip stage=rebuild group=%d addon=%s idx=%d reason=filter\n", g, diag_name, i); continue; }
-        if (diag_n >= MAXITEMS - 1) { for (int i = 0; i < diag_g_n; i++) fprintf(stderr, "[diag/streams] skip stage=rebuild group=%d addon=%s idx=%d reason=MAXITEMS\n", g, diag_name, i); continue; }
-        int diag_lim = S.filter >= 0 || diag_g_n < PER_ALL ? diag_g_n : PER_ALL; int i = 0;
-        for (i = 0; i < diag_lim && diag_n < MAXITEMS - 1; i++) diag_n++;
-        for (int j = i; j < diag_g_n; j++) { const char *diag_reason = j < diag_lim ? "MAXITEMS" : S.filter < 0 ? "PER_ALL" : "other";
-          fprintf(stderr, "[diag/streams] skip stage=rebuild group=%d addon=%s idx=%d reason=%s\n", g, diag_name, j, diag_reason); }
-      }
+    for (int g = 0; g < S.ng; g++) { int diag_g_n = S.groups[g].n; const char *diag_name = S.groups[g].name[0] ? S.groups[g].name : "Addon";
+      if (!diag_g_n) { fprintf(stderr, "[diag/streams] skip stage=rebuild scope=group group=%d addon=%s reason=empty count=0\n", g, diag_name); continue; }
+      if (S.filter >= 0 && g != S.filter) { for (int i = 0; i < diag_g_n; i++) fprintf(stderr, "[diag/streams] skip stage=rebuild group=%d addon=%s idx=%d reason=filter\n", g, diag_name, i); continue; }
     }
   }
 #endif
   int k = -1; if (sel) for (int i = 0; i < S.n; i++) if (S.items[i] == sel && S.kind[i] == selKind) k = i;
   S.idx = k >= 0 ? k : (S.idx < S.n ? S.idx : (S.n ? S.n - 1 : 0)); S.laid = 0;
+  S.infoS = S.idx < S.n ? S.items[S.idx] : NULL;
 }
+
 static void add(const Stream *arr, int n, int gIdx, const char *gName, int resume) {
 #if defined(SB_DIAG)
-  fprintf(stderr, "[diag/add] stage=enter addon=%s incoming=%d idx=%d resume=%d total=%d n=%d MAXG=%d\n", gName ? gName : "Addon", n, gIdx, resume, S.total, S.n, MAXG);
+  fprintf(stderr, "[diag/add] stage=enter addon=%s incoming=%d idx=%d resume=%d total=%d n=%d groupsCap=%d\n", gName ? gName : "Addon", n, gIdx, resume, S.total, S.n, S.groupsCap);
 #endif
-  if (gIdx >= MAXG) {
+  if (gIdx < 0 || n < 0 || (n > 0 && !arr)) return;
+  if (gIdx == 0x7fffffff || !groups_reserve(gIdx + 1)) {
 #if defined(SB_DIAG)
-    for (int i = 0; i < n; i++) fprintf(stderr, "[diag/streams] skip stage=add addon=%s idx=%d reason=MAXG name=%s\n", gName ? gName : "Addon", i, arr[i].name);
+    fprintf(stderr, "[diag/add] %s incoming=%d rejected reason=allocation_or_overflow\n", gName ? gName : "Addon", n);
+    if (n > 0 && arr) for (int i = 0; i < n; i++) fprintf(stderr, "[diag/streams] skip stage=add addon=%s idx=%d reason=allocation_or_overflow name=%s\n", gName ? gName : "Addon", i, arr[i].name);
 #endif
-    return; }
+    fprintf(stderr, "[streams] %s: %d streams not retained: allocation_or_overflow; existing streams kept\n", gName ? gName : T("Addon"), n);
+    count_redo(); if (S.open) { render_chips(); rebuild(); } return; }
   Group *g = &S.groups[gIdx]; if (gIdx >= S.ng) S.ng = gIdx + 1; if (!g->name[0]) snprintf(g->name, sizeof g->name, "%s", gName ? gName : T("Addon")); g->resume = resume;
 #if defined(SB_DIAG)
   int diag_before = g->n;
 #endif
-  int kept = 0; for (int i = 0; i < S.ng; i++) kept += S.groups[i].n;
 #if defined(SB_DIAG)
-  fprintf(stderr, "[diag/add] %s: incoming=%d, idx=%d, kept_before=%d, per_addon_before=%d\n", gName ? gName : "Addon", n, gIdx, kept, diag_before);
+  { int keptOverflow = 0; int kept = stream_count_sum(0, &keptOverflow); fprintf(stderr, "[diag/add] %s: incoming=%d, idx=%d, kept_before=%d, per_addon_before=%d kept_overflow=%d\n", gName ? gName : "Addon", n, gIdx, kept, diag_before, keptOverflow); }
 #endif
-  int k = n < PER_ADDON - g->n ? n : PER_ADDON - g->n; if (k > STORE_MAX - kept) k = STORE_MAX - kept; if (k > 0) { g->items = realloc(g->items, (g->n + k) * sizeof *g->items); memcpy(g->items + g->n, arr, k * sizeof *arr); g->n += k; }
+  int k = n, diagCopy = k; const char *diagReason = "none";
+  if (n > 0) { int oldN = g->n;
+    if (oldN > 0x7fffffff - n || (size_t)(oldN + n) > (size_t)-1 / sizeof *g->items) { k = diagCopy = 0; diagReason = "integer_overflow"; }
+    else { Stream *newItems = realloc(g->items, (size_t)(oldN + n) * sizeof *g->items); if (!newItems) { k = diagCopy = 0; diagReason = "allocation_failed"; }
+      else { g->items = newItems; memmove(g->items + oldN, arr, (size_t)n * sizeof *arr); g->n = oldN + n; } } }
+  if (n == 0) k = diagCopy = 0;
+  if (n > 0 && diagCopy == 0) fprintf(stderr, "[streams] %s: %d streams not retained: %s; existing streams kept\n", gName ? gName : T("Addon"), n, diagReason);
 #if defined(SB_DIAG)
-  int diag_k_per = n < PER_ADDON - diag_before ? n : PER_ADDON - diag_before; int diag_copy = k > 0 ? k : 0; int diag_k_per_pos = diag_k_per > 0 ? diag_k_per : 0;
-  fprintf(stderr, "[diag/add] %s: after_add g[%d].n=%d, incoming=%d, k=%d, k_copy=%d, skipped=%d, PER_ADDON_room=%d, STORE_MAX_room=%d, k_per=%d\n", gName ? gName : "Addon", gIdx, g->n, n, k, diag_copy, n - diag_copy, PER_ADDON - diag_before, STORE_MAX - kept, diag_k_per);
-  for (int i = diag_copy; i < n; i++) { const char *diag_reason = i < diag_k_per_pos ? "STORE_MAX" : "PER_ADDON";
-      fprintf(stderr, "[diag/streams] skip stage=add addon=%s idx=%d reason=%s name=%s k_per=%d k_copy=%d\n", gName ? gName : "Addon", i, diag_reason, arr[i].name, diag_k_per_pos, diag_copy); }
+  fprintf(stderr, "[diag/add] %s: after_add g[%d].n=%d, incoming=%d, k=%d, k_copy=%d, skipped=%d, reason=%s\n", gName ? gName : "Addon", gIdx, g->n, n, k, diagCopy, n - diagCopy, diagReason);
+  for (int i = diagCopy; i < n; i++) fprintf(stderr, "[diag/streams] skip stage=add addon=%s idx=%d reason=%s name=%s k_per=%d k_copy=%d\n", gName ? gName : "Addon", i, diagReason, arr[i].name, n, diagCopy);
 #endif
   count_redo();
 #if defined(SB_DIAG)
@@ -157,7 +211,7 @@ static void on_any(int pending, int count, void *ud) {
 #if defined(SB_DIAG)
   fprintf(stderr, "[diag/streams] on_any pending=%d count=%d total=%d n=%d loading=%d\n", pending, count, S.total, S.n, S.loading);
 #endif
-} /* (with it, an addon's answer is read whole, not its first 40: add() keeps PER_ADDON) */
+} /* (with it, an addon's answer is read whole; rendered storage grows with retained results) */
 static void on_done(int total, void *ud) {
 #if defined(SB_DIAG)
   fprintf(stderr, "[diag/streams] on_done enter incoming_total=%d S.total=%d S.n=%d token_match=%d\n", total, S.total, S.n, (unsigned)(uintptr_t)ud == S.tok);
@@ -188,13 +242,14 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   char k[160]; snprintf(k, sizeof k, "%s|%s", type, vid);
   float cur = S.closing ? S.out.v : S.open ? S.op.v : 0; S.open = 1; S.closing = 0; S.zone = 0; if (app_overlay != &sheet) sUnder = app_overlay; app_overlay = &sheet; /* (over All channels: it has the keys again after) */
   /* from closed: it slides in once with its glass baked; reopened mid-close: the slide just turns back */
+  S.info = 0; S.infoS = NULL; tween_set(&S.infoK, 0);
   if (cur < 0.01f) { tween_set(&S.op, 0); tween_set(&S.x, 48); tween_set(&S.phA, 1); tween_set(&S.msgA, 0); tween_set(&S.spA, 1); Uint32 b0 = SDL_GetTicks(); sglass_bake(&S.glass, sheet_x(), 0, SW, SB_H); fpill_snap(&S.pill); S.enterAt = app_now() + (SDL_GetTicks() - b0) / 1000.0 + 0.06; }
   else tween_set(&S.op, cur);
   tween_to(&S.op, 1, 0.2f, EASE_CSS_EASEOUT); tween_to(&S.x, 0, 0.26f, EASE_CSS_EASEOUT);
   snprintf(S.title, sizeof S.title, "%s", title ? title : ""); snprintf(S.ep, sizeof S.ep, "%s", epLabel ? epLabel : "");
   /* minimised and reopened: keep the results (and the focus) instead of asking every addon again */
-  if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < 600) { render_chips(); rebuild(); return; }
-  snprintf(S.key, sizeof S.key, "%s", k); S.t = app_now(); S.n = 0; S.idx = 0; S.nseen = 0; S.bestShown = 0; groups_clear(); snprintf(S.type, sizeof S.type, "%s", type); snprintf(S.id, sizeof S.id, "%s", id); snprintf(S.vid, sizeof S.vid, "%s", vid);
+  if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < 600 && S.cacheGen == sb_addon_stream_gen()) { render_chips(); rebuild(); return; }
+  snprintf(S.key, sizeof S.key, "%s", k); S.t = app_now(); S.cacheGen = sb_addon_stream_gen(); S.n = 0; S.idx = 0; S.nseen = 0; S.bestShown = 0; groups_clear(); snprintf(S.type, sizeof S.type, "%s", type); snprintf(S.id, sizeof S.id, "%s", id); snprintf(S.vid, sizeof S.vid, "%s", vid);
   S.filter = -1; S.chipIdx = 0; S.nchips = 0; S.tok++; S.loading = 1; qt_set(&S.chipsX, 0); qt_set(&S.listY, 0);
   Stream r; if (sb_resume_stream(id, vid, &r)) { Stream x = r; /* (it keeps its addon: played again, it is remembered as that addon's, not as "Last used") */ snprintf(x.name, sizeof x.name, "%s", T("Resume last stream")); S.resumeSum[0] = 0; { BestRate br; memset(&br, 0, sizeof br); best_rate(&r, NULL, -1, 100, &br); snprintf(S.resumeSum, sizeof S.resumeSum, "%s", br.sum); } /* its specs laid out as the best fit's are */
     add(&x, 1, 0, T("Last used"), 1); }
@@ -316,7 +371,7 @@ static void tick(float dt) {
     if (nl[0] && strcmp(nl, S.left)) { snprintf(S.leftOld, sizeof S.leftOld, "%s", S.left); snprintf(S.left, sizeof S.left, "%s", nl); S.leftAt = app_now(); } /* (a new count: it fades in over the last) */
     tween_to(&S.leftA, S.loading && S.pend > 0 && app_now() - S.t > 1.2 ? 1 : 0, 0.3f, EASE_IN_OUT); tween_tick(&S.leftA, dt); } /* (said only once the wait is noticed: a quick answer never flashes it) */
   tween_tick(&S.phA, dt); tween_tick(&S.msgA, dt); tween_tick(&S.spA, dt); tween_tick(&S.infoK, dt); qt_tick(&S.infoY, dt); sglass_tick(&S.pglass, dt);
-  { int rk = S.zone * 1000 + S.idx + (S.idx < S.n ? S.kind[S.idx] * 100000 : 0); if (rk != S.restKey) { S.restKey = rk; S.restAt = app_now(); } }
+  { int kind = S.idx < S.n ? S.kind[S.idx] : 0, base = S.zone * 1000 + kind * 100000, rk; if (S.idx <= 0x7fffffff - base) rk = base + S.idx; else rk = 0x7fffffff; if (rk != S.restKey) { S.restKey = rk; S.restAt = app_now(); } }
   if (S.holding) {
     if (S.zone != 0 || S.idx >= S.n || S.kind[S.idx] == R_PLAIN || !S.open) S.holding = 0;
     else if (app_hold_k(S.holdAt) >= 1) { S.holding = 0; info_open(); }
@@ -339,7 +394,9 @@ static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) { int g
 #endif
   } else { snprintf(lbl, lc, "%s", S.groups[g].name); snprintf(cnt, cc, "%d", S.groups[g].n); } }
 static void draw_chip_row(float x0, float y, int rtl) {
-  float x = 0; float xs[MAXG + 1], *ws = S.chW;
+  float x = 0; float *ws = S.chW;
+  if (S.nchips <= 0 || !ws || !S.chLbl || !S.chCnt) return;
+  float *xs = malloc((size_t)S.nchips * sizeof *xs); if (!xs) { fprintf(stderr, "[streams] addon-tab scratch allocation failed\n"); return; }
   if (!S.chipsLaid || S.chLg != i18n_gen()) { S.chipsLaid = 1; S.chLg = i18n_gen();
     for (int i = 0; i < S.nchips; i++) { chip_text(i, S.chLbl[i], sizeof S.chLbl[i], S.chCnt[i], sizeof S.chCnt[i]); ws[i] = 44 + text_width(S.chLbl[i], 24, 600, 0) + 10 + text_width(S.chCnt[i], 24, 600, 0); } }
   for (int i = 0; i < S.nchips; i++) { xs[i] = x; x += ws[i] + 6; }
@@ -361,7 +418,7 @@ static void draw_chip_row(float x0, float y, int rtl) {
     uint32_t fg = f ? ACC_FG : cur ? WHITE_A(255) : WHITE_A(191); float ty = y + (h - text_line_height(24)) / 2;
     if (rtl) { text_draw(cnt, cx + 22, ty, 24, 600, col_alpha(fg, 0.66f), 0, 0, ALIGN_LEFT); text_draw(lbl, cx + ws[i] - 22, ty, 24, 600, fg, 0, 0, ALIGN_RIGHT); }
     else { float w = text_draw(lbl, cx + 22, ty, 24, 600, fg, 0, 0, ALIGN_LEFT); text_draw(cnt, cx + 22 + w + 10, ty, 24, 600, col_alpha(fg, 0.66f), 0, 0, ALIGN_LEFT); } }
-  gfx_clip_pop();
+  free(xs); gfx_clip_pop();
   #undef CHIP_X
 }
 /* a row's way in: rows rise 22 px and fade in one after another (40 ms apart, 0.32 s each, the page's ease-out) when
@@ -480,9 +537,9 @@ static void draw(void) {
   if (S.infoK.v > 0.001f && S.infoS) draw_info(x0, rtl);
   gfx_offset_pop(); gfx_opacity_pop();
 #if defined(SB_DIAG)
-  int diag_stored = 0; for (int g = 0; g < S.ng; g++) diag_stored += S.groups[g].n;
-  fprintf(stderr, "[diag/streams] draw rendered_this_frame=%d rendered_list=%d rendered=%d total=%d stored=%d filter=%d culled_above=%d culled_below=%d scroll=%.3f top=%.3f bot=%.3f hit_delta=%d hit_count=%d\n",
-    diag_drawn, S.n, S.n, S.total, diag_stored, S.filter, diag_culled_above, diag_culled_below, (double)S.listY.v, (double)top, (double)bot, hit_count() - diag_hit_start, hit_count());
+  int diag_overflow = 0; int diag_stored = stream_count_sum(0, &diag_overflow);
+  fprintf(stderr, "[diag/streams] draw rendered_this_frame=%d rendered_list=%d rendered=%d total=%d stored=%d filter=%d culled_above=%d culled_below=%d scroll=%.3f top=%.3f bot=%.3f hit_delta=%d hit_count=%d diag_overflow=%d\n",
+    diag_drawn, S.n, S.n, S.total, diag_stored, S.filter, diag_culled_above, diag_culled_below, (double)S.listY.v, (double)top, (double)bot, hit_count() - diag_hit_start, hit_count(), diag_overflow);
 #endif
 }
 /* movie streams minimised (opened, then closed with Left/Back): hint how to bring them back */
