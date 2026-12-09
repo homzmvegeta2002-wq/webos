@@ -42,6 +42,8 @@
 #include "screens/login.h"
 #include "screens/splash.h"
 #include "core/castlink.h"
+#include "core/streaming.h"
+#include "screens/streamfolders.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -912,6 +914,7 @@ void app_open_external(const char *url, const char *name) {
 }
 void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 void app_open_item(const Item *it) {
+  { char sfslug[32]; if (streaming_folder_slug(it->id, sfslug, sizeof sfslug)) { streamfolders_open(sfslug); return; } } /* a Streaming Services folder: its catalog screen, never a title page */
   if (live_type(it->type)) { /* a channel: straight to a stream that sends a picture (All channels: its page) */
     if (!strcmp(it->id, LIVE_ALL_ID)) { hub_open(0, NULL); return; } /* the live hub */
     const Item *row = NULL; int n = (SCR == SCR_HOME || SCR == SCR_DISC) ? board_row_items(it->id, &row) : 0; live_start(it, row, n, 0); return; }
@@ -929,6 +932,7 @@ void app_open_item(const Item *it) {
 int app_ok_plays(const Item *it) {
   static char kid[SB_ID * 2 + 8]; static int last, po = -1; char k[sizeof kid]; int p = player_open();
   snprintf(k, sizeof k, "%s|%s|%d|%d", it->id, it->videoId, it->cw, best_on()); if (!strcmp(k, kid) && p == po) return last; snprintf(kid, sizeof kid, "%s", k); po = p;
+  { char sfslug[32]; if (streaming_folder_slug(it->id, sfslug, sizeof sfslug)) return last = 0; } /* a folder never plays */
   if (live_type(it->type)) return last = strcmp(it->id, LIVE_ALL_ID) != 0;
   if (!it->cw) return last = 0;
   Stream st; if (sb_resume_stream(it->id, it->videoId, &st)) return last = 1;
@@ -938,7 +942,8 @@ int app_ok_plays(const Item *it) {
    knows the episode), and holding OK opens the title's page, not its menu. Channels as always. Discover's For you
    shelf too (its unit shows the Play pill) */
 int play_home_on(void);
-static int home_title(const Item *it) { return (SCR == SCR_HOME || (SCR == SCR_DISC && board_shelf_card())) && play_home_on() && !live_type(it->type) && strcmp(it->id, LIVE_ALL_ID); }
+static int home_title(const Item *it) { char sfslug[32]; if (streaming_folder_slug(it->id, sfslug, sizeof sfslug)) return 0; /* a folder: never Play from Home, never its title page on hold */
+  return (SCR == SCR_HOME || (SCR == SCR_DISC && board_shelf_card())) && play_home_on() && !live_type(it->type) && strcmp(it->id, LIVE_ALL_ID); }
 static int home_play_key(const Item *it) {
   if (!home_title(it)) return 0;
   if (SCR == SCR_DISC) taste_row_opened(it->id); /* (a For you pick played straight from its shelf) */
@@ -1155,7 +1160,8 @@ void app_tick(float dt) {
   ptr_idle();
   ptr_frame();
   { static int swelled; if (app_hold_progress() > 0 && !swelled) { swelled = 1; sound_play(SND_HOLD); } else if (!okHold.down) swelled = 0; } /* holding OK: a low swell as the line starts round */
-  if (okHold.down && !okHold.menu && (NOW - okHold.at) * 1000 >= HOLD_MS) { okHold.menu = 1; menuGuard = 1; orbs_pulse(ORB_HOLD, 1); if (!okHold.ov && home_title(&okHold.item)) home_hold_page(&okHold.item); else if (app_card_menu_hook) app_card_menu_hook(&okHold.item); } /* (Play from Home: held, the title's page) */
+  if (okHold.down && !okHold.menu && (NOW - okHold.at) * 1000 >= HOLD_MS) { okHold.menu = 1; menuGuard = 1; orbs_pulse(ORB_HOLD, 1); char sfslug[32]; if (!okHold.ov && streaming_folder_slug(okHold.item.id, sfslug, sizeof sfslug)) streamfolders_open(sfslug); /* held on a folder: the folder itself, never a card menu */
+    else if (!okHold.ov && home_title(&okHold.item)) home_hold_page(&okHold.item); else if (app_card_menu_hook) app_card_menu_hook(&okHold.item); } /* (Play from Home: held, the title's page) */
   timer_tick(&xin, dt); timer_tick(&xmvT, dt); timer_tick(&xoutT, dt);
   saver_tick(dt);
   accent_tick(dt); tint_tick(); toast_tick(dt); clock_tick(); if (SCR == SCR_LOGIN || splash_signed_in()) login_glow_bake(); /* (the sign-in's glass: the glows under it) */ amb_bake(); topnav_tick(dt); bg_tick(dt); lg_tick(); sync_tick(); scrobble_tick(); tw_tick(); live_tick(); update_tick(dt); best_tick();

@@ -40,7 +40,14 @@ int main(void) {
       CHECK(strstr(d.title, streaming_service_name(i)) && strstr(d.title, cats[k].name), "def title");
     }
   }
+  CHECK(!streaming_folder_slug("tt1234567", slug, sizeof slug), "movie id is not a folder");
+  CHECK(streaming_folder_slug("sfolder:netflix", slug, sizeof slug) && !strcmp(slug, "netflix"), "folder id parses");
+  for (int i = 0; i < SB_STREAMING_SERVICES; i++) CHECK(!strncmp(streaming_service_logo(i), "https://image.tmdb.org/t/p/", 27), "TMDB logo url");
   int netflix = streaming_categories("netflix", cats, CATS_MAX);
+  { static const char *const FIRST6[] = { "New Movies", "New Series", "Popular Movies", "Popular Series", "Top Rated Movies", "Top Rated Series" };
+    for (int i = 0; i < 6; i++) CHECK(i < netflix && !strcmp(cats[i].name, FIRST6[i]), "provider page category order"); }
+  { static const char *const NEED[] = { "New Movies", "New Series", "Popular Movies", "Popular Series", "Top Rated Movies", "Top Rated Series", "Action Movies", "Action Series", "Adventure Movies", "Animation Movies", "Comedy Movies", "Crime Series", "Documentary Movies", "Drama Series", "Family Movies", "Fantasy Movies", "History Movies", "Horror Movies", "Mystery Series", "Reality Series", "Romance Movies", "Romantic Comedy Movies", "Science Fiction Movies", "Thriller Movies", "War Movies", "Western Series" };
+    for (unsigned i = 0; i < sizeof NEED / sizeof *NEED; i++) CHECK(has_cat(cats, netflix, NEED[i]), NEED[i]); }
   CHECK(has_cat(cats, netflix, "Action Movies") && has_cat(cats, netflix, "Action Series") && has_cat(cats, netflix, "Western Movies") && has_cat(cats, netflix, "Western Series"), "genre coverage");
   int criterion = streaming_categories("criterion", cats, CATS_MAX); CHECK(!has_cat(cats, criterion, "Popular Series"), "no invented Criterion series");
   int hayu = streaming_categories("hayu", cats, CATS_MAX); CHECK(!has_cat(cats, hayu, "Popular Movies"), "no invented Hayu movies");

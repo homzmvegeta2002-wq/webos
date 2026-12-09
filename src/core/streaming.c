@@ -162,8 +162,8 @@ static ItemList *streaming_work(StreamReq*r,int*cached,int*total){int series=typ
  if(!service_id_count(r->svc,series)){empty=cJSON_CreateArray();if(empty){cache_put(r->cacheKey,empty);cJSON_Delete(empty);}return list_empty(0);}
  if(!tmdb_has_key())return list_empty(0);
  if(kind==KIND_GENRE){int v=genres_exist(series,r->genre);if(v<=0)return list_empty(v<0?-1:0);}
- plans=calloc(64,sizeof*plans);merged=cJSON_CreateArray();final=cJSON_CreateArray();if(!plans||!merged||!final){free(plans);if(merged)cJSON_Delete(merged);if(final)cJSON_Delete(final);return list_empty(-1);}
- np=region_plans(r->svc,series,plans,64);
+ plans=calloc(160,sizeof*plans); /* every region TMDB lists for these providers (Netflix alone reports 131) */merged=cJSON_CreateArray();final=cJSON_CreateArray();if(!plans||!merged||!final){free(plans);if(merged)cJSON_Delete(merged);if(final)cJSON_Delete(final);return list_empty(-1);}
+ np=region_plans(r->svc,series,plans,160);
  for(i=0;i<np;i++){cJSON*a;attempted++;a=discover(series,kind,r->genre,&plans[i]);if(!a)continue;answered++;merge_results(merged,js_arr(a,"results"));cJSON_Delete(a);}
  mergedCount=cJSON_GetArraySize(merged);sorted=sorted_copy(merged,kind,series);if(sorted){append_imdb_metas(sorted,final,series);cJSON_Delete(sorted);}cJSON_Delete(merged);
  if(answered>0||np==0){if(cJSON_GetArraySize(final)>0||mergedCount==0)cache_put(r->cacheKey,final);}

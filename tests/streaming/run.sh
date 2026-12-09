@@ -2,6 +2,11 @@
 # tests/streaming: the 22 provider registry, exact order, independent Movies + Series catalogs
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; mkdir -p "$ROOT/build"
+
+# source guards: unique generation per provider opening, RGB picture program for logos/posters
+if grep -q 'F\.gen = 1' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL generation reset to 1"; exit 1; fi
+if grep -q 'gfx_alpha_tex' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL alpha-only logo/poster draw"; exit 1; fi
+echo "streaming source guards ok"
 cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -O1 -g \
   -I"$ROOT/src" -I"$ROOT/third_party/cjson" \
   "$ROOT/tests/streaming/test_streaming.c" "$ROOT/src/core/streaming.c" "$ROOT/third_party/cjson/cJSON.c" -lpthread -o "$ROOT/build/streaming_test"

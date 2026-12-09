@@ -413,7 +413,7 @@ static void streaming_folder_row(Board *b) {
     char id[96]; streaming_folder_id(streaming_service_slug(i), id, sizeof id);
     cJSON *m = cJSON_CreateObject(); cJSON_AddStringToObject(m, "id", id); cJSON_AddStringToObject(m, "type", "folder");
     cJSON_AddStringToObject(m, "name", streaming_service_name(i)); cJSON_AddStringToObject(m, "poster", streaming_service_logo(i));
-    cJSON_AddStringToObject(m, "background", streaming_service_logo(i)); cJSON_AddStringToObject(m, "posterShape", "landscape");
+    cJSON_AddStringToObject(m, "logo", streaming_service_logo(i)); cJSON_AddStringToObject(m, "background", ""); cJSON_AddStringToObject(m, "posterShape", "landscape"); /* the logo as a logo (never a backdrop) */
     cJSON_AddStringToObject(m, "metaLine", ""); sb_fill_item(&l->items[l->n], m, "folder"); cJSON_Delete(m); if (l->items[l->n].id[0]) l->n++;
   }
   l->total = l->n; r->items = *l; free(l); row_lcat(r);
@@ -1606,11 +1606,37 @@ static int ed_i(const char *key);
 /* a row of Home (Arrange rows draws them itself, smaller: ov_draw) */
 static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) { row_draw0(b, r, ri, y, near, rowA); }
 static void ov_draw(Board *b, float kk);
-/* The Streaming Services strip: full brand logos, contained (never stretched or cropped), with a slow float. */
+/* The Streaming Services strip (reference screenshot 1): wide landscape brand tiles, official logo
+   contained whole at its own proportions on the brand gradient (never stretched, never cropped),
+   no text label underneath, a slow float and a clear focus ring on the selected tile. */
+static const uint32_t SB_BRAND_BG[SB_STREAMING_SERVICES][2] = {
+  { 0xff141414, 0xff000000 }, /* Netflix: black */
+  { 0xff5db9f5, 0xff2f83c8 }, /* Prime Video: blue gradient */
+  { 0xff101c4e, 0xff2a2a72 }, /* Disney+: deep blue */
+  { 0xff12122b, 0xff31265e }, /* HBO Max: dark premium */
+  { 0xff000000, 0xff1c1c1e }, /* Apple TV+: black */
+  { 0xff0064ff, 0xff003b9e }, /* Paramount+: blue */
+  { 0xff063b2a, 0xff0b5c3f }, /* Hulu: dark green */
+  { 0xff000000, 0xff141414 }, /* Peacock: black */
+  { 0xfff47521, 0xffb34a00 }, /* Crunchyroll: orange */
+  { 0xff0b0b1e, 0xff1e1b4b }, /* Starz: navy */
+  { 0xff0a0a2e, 0xff1b1b4d }, /* AMC+: navy */
+  { 0xff12306e, 0xff7a1220 }, /* Crave: blue/red */
+  { 0xff000000, 0xff1a1a1a }, /* Criterion: black */
+  { 0xff0b2a4a, 0xff14508c }, /* Curiosity Stream: blue */
+  { 0xff00579f, 0xff0090d8 }, /* Discovery+: blue */
+  { 0xff4a0e4e, 0xffb5179e }, /* Hayu: magenta */
+  { 0xff0e2a38, 0xff1b4f6e }, /* Magellan: teal */
+  { 0xff1a1a1a, 0xff4a3a08 }, /* MGM+: black/gold */
+  { 0xff111826, 0xff000000 }, /* Mubi: near-black */
+  { 0xff111111, 0xff3a3200 }, /* Pluto TV: black/yellow hint */
+  { 0xff1a0505, 0xff3d0a0a }, /* Shudder: black/red */
+  { 0xffff4b44, 0xffc81e1e }, /* Tubi TV: red */
+};
 static void streaming_logos_draw(Board *b, Row *r, int ri, float y, float rowA) {
   int rtl = app_rtl(), active = focusOn(b) && ri == b->rowIdx; float a = rowA;
   if (a <= 0.001f) return;
-  text_draw(T(r->title), rtl ? SB_W - 52 : 52, y + 18 * GK(r), title_px(r), 700, RGB(0xe9, 0xe9, 0xee), -0.3f, SB_W - 104, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  text_draw(T(r->title), rtl ? SB_W - 52 : 52, y + 18 * GK(r), title_px(r), 700, WHITE_A(255), -0.3f, SB_W - 104, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   float cy = y + 18 * GK(r) + text_line_height(title_px(r)) + 26 * GK(r), step = step_of(r), off = r->off.v, cw = card_w(r), ch = card_h(r);
   int i0 = (int)(off / step) - 1, i1 = (int)((off + SB_W - 48) / step) + 1; if (i0 < 0) i0 = 0; if (i1 > r->items.n - 1) i1 = r->items.n - 1;
   if (a < 1) gfx_opacity_push(a);
@@ -1618,17 +1644,14 @@ static void streaming_logos_draw(Board *b, Row *r, int ri, float y, float rowA) 
     int focused = active && i == r->col; if (pass == 0 ? focused : !focused) continue;
     float x = row_x0(r) + i * step - off; if (rtl) x = SB_W - x - cw;
     float fy = cy + sinf(app_now() * 1.1f + i * 0.42f) * 2.2f; hit_add(x, fy, cw, ch, card_focus, NULL, ri, i);
-    float sc = focused ? 1.06f : 1.0f; if (sc != 1.0f) gfx_scale_push(sc, sc, x + cw / 2, fy + ch / 2);
-    gfx_rrect(x, fy, cw, ch, 20, focused ? RGBA(38, 36, 54, 240) : RGBA(23, 22, 32, 216));
-    gfx_ring(x, fy, cw, ch, 20, focused ? 3.0f : 1.0f, focused ? WHITE_A(220) : WHITE_A(28));
+    float sc = focused ? 1.05f : 1.0f; if (sc != 1.0f) gfx_scale_push(sc, sc, x + cw / 2, fy + ch / 2);
+    gfx_rrect_v(x, fy, cw, ch, 20, SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][0], SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][1]); /* brand gradient behind the tile */
     const Item *it = &r->items.items[i]; float ta = 0; GLuint t = 0;
-    if (it->poster[0]) t = img_get(it->poster, (int)(cw * 0.86f), (int)(ch * 0.62f), &ta);
-    float pad = 24, iw = cw - 2 * pad, ih = ch * 0.60f, ix = x + pad, iy = fy + 14;
-    if (t && ta > 0) { float ba = iw / ih, s0 = 0, t0 = 0, s1 = 1, t1 = 1;
-      if (ta > ba) { float keep = ba / ta; t0 = (1 - keep) / 2; t1 = 1 - t0; } else { float keep = ta / ba; s0 = (1 - keep) / 2; s1 = 1 - s0; }
-      gfx_opacity_push(focused ? 1.0f : 0.82f); gfx_alpha_tex_uv(t, ix, iy, iw, ih, WHITE_A(255), s0, t0, s1, t1); gfx_opacity_pop(); }
-    else text_draw(it->name, x + cw / 2, iy + ih / 2 - text_line_height(30) / 2, 30, 700, WHITE_A(220), 0, cw - 40, ALIGN_CENTER);
-    text_draw(it->name, x + cw / 2, fy + ch - 34, focused ? 24 : 22, focused ? 700 : 600, WHITE_A(focused ? 255 : 190), -0.3f, cw - 24, ALIGN_CENTER);
+    if (it->poster[0]) t = img_get(it->poster, (int)cw, (int)ch, &ta);
+    if (t && ta > 0) { float fw = cw, fh = fw / ta; if (fh > ch) { fh = ch; fw = fh * ta; } /* contain: the whole square tile at its own proportions, gradient at its sides */
+      gfx_opacity_push(focused ? 1.0f : 0.92f); gfx_image(t, x + (cw - fw) / 2, fy + (ch - fh) / 2, fw, fh, 0, WHITE_A(255), 0, 0, 1, 1); gfx_opacity_pop(); }
+    else text_draw(it->name, x + cw / 2, fy + ch / 2 - text_line_height(34) / 2, 34, 700, WHITE_A(230), 0, cw - 40, ALIGN_CENTER); /* loading/failed: name on the brand gradient, never black-only */
+    gfx_ring(x, fy, cw, ch, 20, focused ? 3.0f : 1.0f, focused ? WHITE_A(235) : WHITE_A(26));
     if (sc != 1.0f) gfx_scale_pop();
   }
   if (a < 1) gfx_opacity_pop();
