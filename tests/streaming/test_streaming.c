@@ -1,0 +1,49 @@
+#include "core/streaming.h"
+#include "core/net.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const ORDER[SB_STREAMING_SERVICES] = {
+  "Netflix", "Prime Video", "Disney+", "HBO Max", "Apple TV+", "Paramount+", "Hulu", "Peacock", "Crunchyroll", "Starz", "AMC+", "Crave", "Criterion", "Curiosity Stream", "Discovery+", "Hayu", "Magellan", "MGM+", "Mubi", "Pluto TV", "Shudder", "Tubi TV"
+};
+static int fails, checks;
+#define CHECK(c,m) do { checks++; if (!(c)) { fails++; printf("FAIL %s\n", m); } } while (0)
+#define CATS_MAX 64
+
+void sb_fill_item(Item *it, const cJSON *m, const char *type) { (void)m; (void)type; memset(it, 0, sizeof *it); }
+void itemlist_free(ItemList *l) { if (l) { free(l->items); free(l); } }
+int tmdb_has_key(void) { return 0; }
+int tmdb_call_any(const char *path, char *url, size_t ucap, char *hdr, size_t hcap) { (void)path; (void)url; (void)ucap; (void)hdr; (void)hcap; return 0; }
+unsigned char *net_fetch_sync_hdr(const char *url, const char *extraHeader, size_t *len, int *status, int timeoutMs) { (void)url; (void)extraHeader; (void)timeoutMs; if (len) *len = 0; if (status) *status = 0; return NULL; }
+unsigned net_file(const char *path, NetCb cb, void *ud) { (void)path; (void)cb; (void)ud; return 0; }
+unsigned char *cache_read(const char *key, long maxAgeSec, size_t *len) { (void)key; (void)maxAgeSec; if (len) *len = 0; return NULL; }
+void cache_write(const char *key, const unsigned char *data, size_t len) { (void)key; (void)data; (void)len; }
+
+static int has_cat(const StreamingCategory *c, int n, const char *name) { for (int i = 0; i < n; i++) if (!strcmp(c[i].name, name)) return 1; return 0; }
+
+int main(void) {
+  StreamingCategory cats[CATS_MAX]; CatalogDef d; char fid[64], slug[32];
+  CHECK(streaming_service_count() == 22, "22 services");
+  for (int i = 0; i < SB_STREAMING_SERVICES; i++) {
+    CHECK(!strcmp(streaming_service_name(i), ORDER[i]), ORDER[i]);
+    CHECK(streaming_service_slug(i)[0] && streaming_service_logo(i)[0], "slug + logo");
+    CHECK(streaming_folder_id(streaming_service_slug(i), fid, sizeof fid) && streaming_folder_slug(fid, slug, sizeof slug) && !strcmp(slug, streaming_service_slug(i)), "folder id round trip");
+    int n = streaming_categories(streaming_service_slug(i), cats, CATS_MAX);
+    CHECK(n > 0, "catalog categories");
+    int movies = has_cat(cats, n, "Popular Movies"), series = has_cat(cats, n, "Popular Series");
+    CHECK((movies && has_cat(cats, n, "New Movies") && has_cat(cats, n, "Top Rated Movies")) || !movies, "movie categories");
+    CHECK((series && has_cat(cats, n, "New Series") && has_cat(cats, n, "Top Rated Series")) || !series, "series categories");
+    for (int k = 0; k < n; k++) {
+      CHECK(streaming_category_def(streaming_service_slug(i), &cats[k], &d), "def built");
+      CHECK(streaming_is(d.url) && strstr(d.url, streaming_service_slug(i)), "provider-specific url");
+      CHECK(strstr(d.title, streaming_service_name(i)) && strstr(d.title, cats[k].name), "def title");
+    }
+  }
+  int netflix = streaming_categories("netflix", cats, CATS_MAX);
+  CHECK(has_cat(cats, netflix, "Action Movies") && has_cat(cats, netflix, "Action Series") && has_cat(cats, netflix, "Western Movies") && has_cat(cats, netflix, "Western Series"), "genre coverage");
+  int criterion = streaming_categories("criterion", cats, CATS_MAX); CHECK(!has_cat(cats, criterion, "Popular Series"), "no invented Criterion series");
+  int hayu = streaming_categories("hayu", cats, CATS_MAX); CHECK(!has_cat(cats, hayu, "Popular Movies"), "no invented Hayu movies");
+  int mubi = streaming_categories("mubi", cats, CATS_MAX); CHECK(!has_cat(cats, mubi, "Popular Series"), "no invented Mubi series");
+  if (fails) printf("%d of %d checks failed\n", fails, checks); else printf("all ok (%d checks)\n", checks); return fails != 0;
+}

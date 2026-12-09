@@ -6,6 +6,6 @@
 #ifndef SB_HOMESLOTS_H
 #define SB_HOMESLOTS_H
 #include "core/stremio.h"
-typedef struct { char key[80], title[96]; int kind, d, hidden; float rank; } HomeSlot; /* kind 0 cw, 1 up, 2 live, 3 a catalog (d: its index in defs), 4 For you (core/taste.h: hidden until turned on) */
+typedef struct { char key[80], title[96]; int kind, d, hidden; float rank; } HomeSlot; /* kind 0 cw, 1 up, 2 live, 3 a catalog (d: its index in defs), 4 For you (core/taste.h: hidden until turned on), 5 Streaming Services folder strip */
 int home_slots(HomeSlot *out, int max, const CatalogDef *defs, int nd, int band); /* band: the live row is there (its catalogs are not rows of their own) */
 #endif

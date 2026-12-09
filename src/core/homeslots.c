@@ -12,8 +12,8 @@ static const char *now_key(const char *k, const HomeSlot *out, int n, const Cata
   for (int i = 0; i < n; i++) if (out[i].kind == 3 && defs[out[i].d].okey[0] && !strcmp(k + 2, defs[out[i].d].okey)) return out[i].key;
   return k; }
 int home_slots(HomeSlot *out, int max, const CatalogDef *defs, int nd, int band) {
-  static const char *const SK[4] = { "cw", "up", "fy", "live" }, *const ST[4] = { "Continue Watching", "Upcoming episodes", "For you", "Live TV" }; static const int KD[4] = { 0, 1, 4, 2 }; int n = 0;
-  for (int i = 0; i < 4 && n < max; i++) { if (KD[i] == 2 && !band) continue; if (KD[i] == 4 && !SB_TASTE_ROW) continue; HomeSlot *h = &out[n++]; memset(h, 0, sizeof *h); snprintf(h->key, sizeof h->key, "%s", SK[i]); snprintf(h->title, sizeof h->title, "%s", ST[i]); h->kind = KD[i]; h->d = -1; }
+  static const char *const SK[5] = { "streaming", "cw", "up", "fy", "live" }, *const ST[5] = { "Streaming Services", "Continue Watching", "Upcoming episodes", "For you", "Live TV" }; static const int KD[5] = { 5, 0, 1, 4, 2 }; int n = 0;
+  for (int i = 0; i < 5 && n < max; i++) { if (KD[i] == 2 && !band) continue; if (KD[i] == 4 && !SB_TASTE_ROW) continue; HomeSlot *h = &out[n++]; memset(h, 0, sizeof *h); snprintf(h->key, sizeof h->key, "%s", SK[i]); snprintf(h->title, sizeof h->title, "%s", ST[i]); h->kind = KD[i]; h->d = -1; }
   for (int d = 0; d < nd && n < max; d++) { if (band && live_type(defs[d].type)) continue; HomeSlot *h = &out[n++]; memset(h, 0, sizeof *h);
     snprintf(h->key, sizeof h->key, "c:%.76s", defs[d].key[0] ? defs[d].key : defs[d].url); snprintf(h->title, sizeof h->title, "%s", defs[d].title); h->kind = 3; h->d = d; }
   cJSON *lay = cJSON_Parse(store_get("homeLayout", "")); cJSON *o = cJSON_GetObjectItemCaseSensitive(lay, "o"), *hd = cJSON_GetObjectItemCaseSensitive(lay, "h"), *e; int moved = 0;
@@ -27,4 +27,7 @@ int home_slots(HomeSlot *out, int max, const CatalogDef *defs, int nd, int band)
     if (out[i].kind == 4 && pos < 0) out[i].hidden = 1; } /* (For you: off until the person turns it on in Home Studio) */
   cJSON_Delete(lay);
   for (int a = 1; a < n; a++) for (int c = a; c > 0 && out[c].rank < out[c - 1].rank; c--) { HomeSlot t = out[c]; out[c] = out[c - 1]; out[c - 1] = t; } /* (stable: equal ranks keep the default order) */
+  /* Streaming Services is pinned above every other row; the rest keep their saved/default order. */
+  for (int i = 1; i < n; i++) if (out[i].kind == 5) { HomeSlot key = out[i]; memmove(out + 1, out, (size_t)i * sizeof *out); out[0] = key; break; }
+  if (n && out[0].kind == 5) out[0].hidden = 0;
   return n; }
