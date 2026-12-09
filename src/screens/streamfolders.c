@@ -4,6 +4,7 @@
 #include "core/i18n.h"
 #include "core/stremio.h"
 #include "core/streaming.h"
+#include "core/net.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -24,7 +25,7 @@
 #define TEXT_H 56.0f
 #define ROW_GAP 30.0f
 
-typedef struct { StreamingCategory cat; CatalogDef def; ItemList *list; int state; } CatState; /* state: 0 idle, 1 loading, 2 done */
+typedef struct { StreamingCategory cat; CatalogDef def; ItemList *list; int state; double startAt; } CatState; /* state: 0 idle, 1 loading (may already hold a progressive first-wave list), 2 done */
 
 static struct {
   int open, gen, mode;              /* mode 0 provider page, 1 full category */
@@ -52,11 +53,23 @@ static void on_cat(ItemList *l, int cached, void *ud) {
   if (gen != F.gen || idx < 0 || idx >= F.ncats || !F.open) { if (l) itemlist_free(l); return; }
   if (F.cats[idx].list) itemlist_free(F.cats[idx].list); F.cats[idx].list = l; F.cats[idx].state = 2;
 }
+/* progressive first-wave results arrive on a worker thread: hop to the main thread, then hand
+   the posters to the row (still loading: the final answer replaces them wholesale) */
+typedef struct { uintptr_t code; ItemList *list; } InterimWrap;
+static void on_interim_main(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)st; (void)b; (void)n; InterimWrap *w = ud; int gen = (int)(w->code / 128), idx = (int)(w->code % 128);
+  if (gen != F.gen || idx < 0 || idx >= F.ncats || !F.open || F.cats[idx].state == 2) { if (w->list) itemlist_free(w->list); free(w); return; }
+  if (F.cats[idx].list) itemlist_free(F.cats[idx].list); F.cats[idx].list = w->list; free(w);
+}
+static void on_cat_progress(ItemList *l, void *ud) {
+  InterimWrap *w = malloc(sizeof *w); if (!w) { if (l) itemlist_free(l); return; }
+  w->code = (uintptr_t)ud; w->list = l; net_file("", on_interim_main, w);
+}
 static void load_cat(int idx) {
   if (idx < 0 || idx >= F.ncats || F.cats[idx].state) return;
-  F.cats[idx].state = 1;
+  F.cats[idx].state = 1; F.cats[idx].startAt = app_now();
   if (!streaming_category_def(F.slug, &F.cats[idx].cat, &F.cats[idx].def)) { F.cats[idx].state = 2; return; }
-  sb_catalog(&F.cats[idx].def, on_cat, (void *)(uintptr_t)(F.gen * 128 + idx));
+  streaming_catalog_ex(&F.cats[idx].def, on_cat, on_cat_progress, (void *)(uintptr_t)(F.gen * 128 + idx));
 }
 static void open_title(const Item *src) {
   Item it = *src;
@@ -111,7 +124,12 @@ static void tick(float dt) {
     { CatState *c = &F.cats[F.row]; int n = c->list ? c->list->n : 0, cols = grid_cols(); /* the focused poster stays on screen: the row scrolls sideways */
       if (F.col >= n && n > 0) F.col = n - 1; if (F.col < -1) F.col = -1;
       if (F.col >= 0) { if (F.col < F.rowOff) F.rowOff = F.col; if (F.col >= F.rowOff + cols) F.rowOff = F.col - cols + 1; } else F.rowOff = 0; }
-    for (int i = F.firstRow; i < F.ncats && i < F.firstRow + vr + 1; i++) load_cat(i);
+    for (int i = F.firstRow; i < F.ncats && i < F.firstRow + vr + 1; i++) {
+      if (i == F.firstRow || i == F.row) { load_cat(i); continue; }
+      /* priority: the first visible catalog owns the shared HTTP gate until its first results land */
+      CatState *first = &F.cats[F.firstRow];
+      if (first->state == 2 || app_now() - first->startAt > 4.0) load_cat(i);
+    }
     load_cat(F.row);
   } else {
     load_cat(F.fullRow);
@@ -152,8 +170,7 @@ static void draw_page(void) {
     int headFocus = rowFocus && F.col < 0;
     gfx_circle(chx, chy, 21, headFocus ? WHITE_A(235) : RGBA(38, 37, 48, 220));
     text_draw(">", chx, chy - text_line_height(22) / 2, 22, 700, headFocus ? RGB(0x12, 0x12, 0x18) : WHITE_A(200), 0, 0, ALIGN_CENTER);
-    if (c->state == 1) { text_draw(T("Loading..."), PAD + 2, y + TITLE_H + 12, 20, 500, WHITE_A(130), 0, 0, ALIGN_LEFT); continue; }
-    if (c->state != 2 || !c->list) continue;
+    if (!c->list) { if (c->state == 1) text_draw(T("Loading..."), PAD + 2, y + TITLE_H + 12, 20, 500, WHITE_A(130), 0, 0, ALIGN_LEFT); continue; } /* headings show at once; progressive posters replace the note */
     int off = rowFocus ? F.rowOff : 0, shown = c->list->n - off; if (shown > cols) shown = cols; if (shown < 0) shown = 0;
     for (int i = 0; i < shown; i++) draw_poster(&c->list->items[off + i], PAD + i * (pw + 18), y + TITLE_H, pw, ph, rowFocus && F.col == off + i);
   }

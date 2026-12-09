@@ -23,32 +23,33 @@
 typedef struct {
   const char *name, *slug, *logo;
   int movie[4], tv[4];
+  float uv[4];      /* measured visible-logo bounds (u0,v0,u1,v1) inside the square tile: contain-fit these, not the canvas */
 } Service;
 
 /* Provider IDs and transparent logo paths verified live against TMDB /watch/providers/{movie,tv}. */
 static const Service SERVICES[SB_STREAMING_SERVICES] = {
-  { "Netflix", "netflix", "https://image.tmdb.org/t/p/w500/rK1KljqmbvO9HQa1PBFLILWah72.png", { 8, 1796, 0, 0 }, { 8, 1796, 0, 0 } },
-  { "Prime Video", "prime-video", "https://image.tmdb.org/t/p/w500/gMZdpavHmxFNnLpMHwVxfqeux2g.png", { 9, 119, 0, 0 }, { 9, 119, 0, 0 } },
-  { "Disney+", "disney-plus", "https://image.tmdb.org/t/p/w500/5eZ872CghnHFLB1j8grszbrx0dx.png", { 337, 0, 0, 0 }, { 337, 0, 0, 0 } },
-  { "HBO Max", "hbo-max", "https://image.tmdb.org/t/p/w500/skypuy7SXuugIQeYg0IglmzoKaS.png", { 1899, 0, 0, 0 }, { 1899, 0, 0, 0 } },
-  { "Apple TV+", "apple-tv-plus", "https://image.tmdb.org/t/p/w500/v9SnyvYt0U3KGgBH3Sbh3z4yODe.png", { 350, 0, 0, 0 }, { 350, 0, 0, 0 } },
-  { "Paramount+", "paramount-plus", "https://image.tmdb.org/t/p/w500/pkx3klJlwW5JdtaulvDx6hDNtch.png", { 531, 0, 0, 0 }, { 531, 0, 0, 0 } },
-  { "Hulu", "hulu", "https://image.tmdb.org/t/p/w500/44uAnmSqvA4yBOdbPWN8YgQHjWm.png", { 15, 0, 0, 0 }, { 15, 0, 0, 0 } },
-  { "Peacock", "peacock", "https://image.tmdb.org/t/p/w500/a1UIdq5BrkcAxnxcUhFsNbXnxeu.png", { 386, 387, 0, 0 }, { 386, 387, 0, 0 } },
-  { "Crunchyroll", "crunchyroll", "https://image.tmdb.org/t/p/w500/uFL3c4Cq8M6WoLymlC5Y8bmGytV.png", { 283, 0, 0, 0 }, { 283, 0, 0, 0 } },
-  { "Starz", "starz", "https://image.tmdb.org/t/p/w500/h25xjouKmiSmFiiqw0aDXbxGZo7.png", { 43, 630, 0, 0 }, { 43, 630, 0, 0 } },
-  { "AMC+", "amc-plus", "https://image.tmdb.org/t/p/w500/wsCUflcmL4dCkzBUaGP8cj1cTkh.png", { 526, 0, 0, 0 }, { 526, 0, 0, 0 } },
-  { "Crave", "crave", "https://image.tmdb.org/t/p/w500/a2o4bE63LR71m8jHrkx9BnBucN0.png", { 230, 0, 0, 0 }, { 230, 0, 0, 0 } },
-  { "Criterion", "criterion", "https://image.tmdb.org/t/p/w500/32XVilXkVbrwV96O3N5i0rtuyd6.png", { 258, 0, 0, 0 }, { 0, 0, 0, 0 } },
-  { "Curiosity Stream", "curiosity-stream", "https://image.tmdb.org/t/p/w500/oPrhlrmvdq8QDWVXgHLAZz8B2Of.png", { 190, 603, 0, 0 }, { 190, 603, 0, 0 } },
-  { "Discovery+", "discovery-plus", "https://image.tmdb.org/t/p/w500/8B7fVLDHbdZAv7JcZSTqFLVchUq.png", { 520, 524, 584, 0 }, { 520, 524, 584, 0 } },
-  { "Hayu", "hayu", "https://image.tmdb.org/t/p/w500/rQt1hWSiUthS3vDuIEO9NiJa3nN.png", { 0, 0, 0, 0 }, { 223, 296, 0, 0 } },
-  { "Magellan", "magellan", "https://image.tmdb.org/t/p/w500/hyo2pwkoGKt5Erpz9TfgNQbN8uq.png", { 551, 0, 0, 0 }, { 551, 0, 0, 0 } },
-  { "MGM+", "mgm-plus", "https://image.tmdb.org/t/p/w500/q63Uzpu7JAs566vA2G23Lk7LcID.png", { 34, 0, 0, 0 }, { 34, 0, 0, 0 } },
-  { "Mubi", "mubi", "https://image.tmdb.org/t/p/w500/k7iSlvgWzZuO4zU5PcBjhABMuia.png", { 11, 0, 0, 0 }, { 0, 0, 0, 0 } },
-  { "Pluto TV", "pluto-tv", "https://image.tmdb.org/t/p/w500/fN4czqaMQNLeF6sSSIjGbAWzvwK.png", { 300, 0, 0, 0 }, { 300, 0, 0, 0 } },
-  { "Shudder", "shudder", "https://image.tmdb.org/t/p/w500/58O6yqUFM6qoOiBNAddJs7xNKc.png", { 99, 204, 0, 0 }, { 99, 204, 0, 0 } },
-  { "Tubi TV", "tubi-tv", "https://image.tmdb.org/t/p/w500/9dEuvA8wg5TSeFBZlPxSVdimJ.png", { 73, 0, 0, 0 }, { 73, 0, 0, 0 } },
+  { "Netflix", "netflix", "https://image.tmdb.org/t/p/w500/rK1KljqmbvO9HQa1PBFLILWah72.png", { 8, 1796, 0, 0 }, { 8, 1796, 0, 0 } , {0.302,0.146,0.7,0.856} },
+  { "Prime Video", "prime-video", "https://image.tmdb.org/t/p/w500/gMZdpavHmxFNnLpMHwVxfqeux2g.png", { 9, 119, 0, 0 }, { 9, 119, 0, 0 } , {0.136,0.136,0.866,0.866} },
+  { "Disney+", "disney-plus", "https://image.tmdb.org/t/p/w500/5eZ872CghnHFLB1j8grszbrx0dx.png", { 337, 0, 0, 0 }, { 337, 0, 0, 0 } , {0.034,0.218,0.964,0.736} },
+  { "HBO Max", "hbo-max", "https://image.tmdb.org/t/p/w500/skypuy7SXuugIQeYg0IglmzoKaS.png", { 1899, 0, 0, 0 }, { 1899, 0, 0, 0 } , {0.224,0.276,0.79,0.69} },
+  { "Apple TV+", "apple-tv-plus", "https://image.tmdb.org/t/p/w500/v9SnyvYt0U3KGgBH3Sbh3z4yODe.png", { 350, 0, 0, 0 }, { 350, 0, 0, 0 } , {0.104,0.24,0.89,0.67} },
+  { "Paramount+", "paramount-plus", "https://image.tmdb.org/t/p/w500/pkx3klJlwW5JdtaulvDx6hDNtch.png", { 531, 0, 0, 0 }, { 531, 0, 0, 0 } , {0.098,0.25,0.91,0.764} },
+  { "Hulu", "hulu", "https://image.tmdb.org/t/p/w500/44uAnmSqvA4yBOdbPWN8YgQHjWm.png", { 15, 0, 0, 0 }, { 15, 0, 0, 0 } , {0.088,0.342,0.936,0.632} },
+  { "Peacock", "peacock", "https://image.tmdb.org/t/p/w500/a1UIdq5BrkcAxnxcUhFsNbXnxeu.png", { 386, 387, 0, 0 }, { 386, 387, 0, 0 } , {0.088,0.356,0.936,0.63} },
+  { "Crunchyroll", "crunchyroll", "https://image.tmdb.org/t/p/w500/uFL3c4Cq8M6WoLymlC5Y8bmGytV.png", { 283, 0, 0, 0 }, { 283, 0, 0, 0 } , {0.188,0.188,0.814,0.814} },
+  { "Starz", "starz", "https://image.tmdb.org/t/p/w500/h25xjouKmiSmFiiqw0aDXbxGZo7.png", { 43, 630, 0, 0 }, { 43, 630, 0, 0 } , {0.088,0.4,0.93,0.602} },
+  { "AMC+", "amc-plus", "https://image.tmdb.org/t/p/w500/wsCUflcmL4dCkzBUaGP8cj1cTkh.png", { 526, 0, 0, 0 }, { 526, 0, 0, 0 } , {0.112,0.28,0.964,0.724} },
+  { "Crave", "crave", "https://image.tmdb.org/t/p/w500/a2o4bE63LR71m8jHrkx9BnBucN0.png", { 230, 0, 0, 0 }, { 230, 0, 0, 0 } , {0.122,0.412,0.884,0.564} },
+  { "Criterion", "criterion", "https://image.tmdb.org/t/p/w500/32XVilXkVbrwV96O3N5i0rtuyd6.png", { 258, 0, 0, 0 }, { 0, 0, 0, 0 } , {0.04,0.028,0.962,0.974} },
+  { "Curiosity Stream", "curiosity-stream", "https://image.tmdb.org/t/p/w500/oPrhlrmvdq8QDWVXgHLAZz8B2Of.png", { 190, 603, 0, 0 }, { 190, 603, 0, 0 } , {0.082,0.08,0.924,0.924} },
+  { "Discovery+", "discovery-plus", "https://image.tmdb.org/t/p/w500/8B7fVLDHbdZAv7JcZSTqFLVchUq.png", { 520, 524, 584, 0 }, { 520, 524, 584, 0 } , {0.156,0.19,0.846,0.862} },
+  { "Hayu", "hayu", "https://image.tmdb.org/t/p/w500/rQt1hWSiUthS3vDuIEO9NiJa3nN.png", { 0, 0, 0, 0 }, { 223, 296, 0, 0 } , {0.1,0.354,0.902,0.648} },
+  { "Magellan", "magellan", "https://image.tmdb.org/t/p/w500/hyo2pwkoGKt5Erpz9TfgNQbN8uq.png", { 551, 0, 0, 0 }, { 551, 0, 0, 0 } , {0.078,0.06,0.944,0.944} },
+  { "MGM+", "mgm-plus", "https://image.tmdb.org/t/p/w500/q63Uzpu7JAs566vA2G23Lk7LcID.png", { 34, 0, 0, 0 }, { 34, 0, 0, 0 } , {0.05,0.312,0.984,0.714} },
+  { "Mubi", "mubi", "https://image.tmdb.org/t/p/w500/k7iSlvgWzZuO4zU5PcBjhABMuia.png", { 11, 0, 0, 0 }, { 0, 0, 0, 0 } , {0.074,0.366,0.928,0.638} },
+  { "Pluto TV", "pluto-tv", "https://image.tmdb.org/t/p/w500/fN4czqaMQNLeF6sSSIjGbAWzvwK.png", { 300, 0, 0, 0 }, { 300, 0, 0, 0 } , {0.092,0.194,0.91,0.808} },
+  { "Shudder", "shudder", "https://image.tmdb.org/t/p/w500/58O6yqUFM6qoOiBNAddJs7xNKc.png", { 99, 204, 0, 0 }, { 99, 204, 0, 0 } , {0.308,0.248,0.692,0.754} },
+  { "Tubi TV", "tubi-tv", "https://image.tmdb.org/t/p/w500/9dEuvA8wg5TSeFBZlPxSVdimJ.png", { 73, 0, 0, 0 }, { 73, 0, 0, 0 } , {0.13,0.38,0.872,0.622} },
 };
 
 /* Verified TMDB genre ids. Empty genre = no verified TMDB mapping, so the catalog is omitted. */
@@ -82,7 +83,7 @@ enum { KIND_POPULAR = 0, KIND_NEW, KIND_TOP_RATED, KIND_GENRE };
 typedef struct { char region[8]; int ids[4]; int n; } RegionPlan;
 typedef struct {
   const Service *svc; char type[8], kind[16], genre[32], cacheKey[240];
-  void (*cb)(ItemList *, int, void *); void *ud; ItemList *list; int cached;
+  void (*cb)(ItemList *, int, void *); void (*progress)(ItemList *, void *); void *ud; ItemList *list; int cached;
 } StreamReq;
 
 static void copy_str(char *dst, size_t cap, const char *s) { size_t n; if (!cap) return; if (!s) { dst[0]=0; return; } n=strlen(s); if(n>=cap)n=cap-1; memcpy(dst,s,n); dst[n]=0; }
@@ -102,6 +103,7 @@ int streaming_service_count(void){return SB_STREAMING_SERVICES;}
 const char *streaming_service_name(int i){return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].name:"";}
 const char *streaming_service_slug(int i){return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].slug:"";}
 const char *streaming_service_logo(int i){return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].logo:"";}
+const float *streaming_service_logo_uv(int i){static const float FULL[4]={0,0,1,1};return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].uv:FULL;}
 int streaming_is(const char*u){return u&&!strncmp(u,SB_STREAMING_PREFIX,strlen(SB_STREAMING_PREFIX));}
 int streaming_folder_id(const char*slug,char*out,size_t cap){if(!slug||!out||!cap)return 0;int n=snprintf(out,cap,SB_STREAMING_FOLDER_ID"%s",slug);return n>0&&(size_t)n<cap;}
 int streaming_folder_slug(const char*id,char*out,size_t cap){if(!id||!out||!cap)return 0;const char*p=strstr(id,SB_STREAMING_FOLDER_ID);if(!p)return 0;p+=strlen(SB_STREAMING_FOLDER_ID);if(!*p)return 0;copy_str(out,cap,p);return 1;}
@@ -171,14 +173,27 @@ static void append_imdb_metas(cJSON*m,cJSON*out,int series){
   free(imdb);
 }
 
+static cJSON *final_metas_from_merged(cJSON*merged,int kind,int series){cJSON*sorted=sorted_copy(merged,kind,series),*final=cJSON_CreateArray();if(sorted){append_imdb_metas(sorted,final,series);cJSON_Delete(sorted);}return final;}
+static void interim_emit(cJSON*merged,void*ud); /* fwd: defined with the worker below (needs StreamReq) */
+
 /* ---- parallel region discovery (bounded workers + shared HTTP gate; merge in region order) ----- */
-typedef struct { RegionPlan*plans;int n,next,series,kind;const char*genre;cJSON**answers;pthread_mutex_t mu; } DiscPool;
-static void *disc_worker(void*a){DiscPool*p=a;for(;;){pthread_mutex_lock(&p->mu);int i=p->next++;pthread_mutex_unlock(&p->mu);if(i>=p->n)break;p->answers[i]=discover(p->series,p->kind,p->genre,&p->plans[i]);}return NULL;}
-static int disc_fetch_all(RegionPlan*plans,int np,int series,int kind,const char*genre,cJSON*merged){
-  if(np<=0)return 0;DiscPool pool;pool.plans=plans;pool.n=np;pool.next=0;pool.series=series;pool.kind=kind;pool.genre=genre;pool.answers=calloc((size_t)np,sizeof*pool.answers);if(!pool.answers){int answered=0;for(int i=0;i<np;i++){cJSON*a=discover(series,kind,genre,&plans[i]);if(!a)continue;answered++;merge_results(merged,js_arr(a,"results"));cJSON_Delete(a);}return answered;}
-  pthread_mutex_init(&pool.mu,NULL);pthread_t th[SB_STREAMING_WORKERS];int created=0;for(int i=0;i<SB_STREAMING_WORKERS-1;i++)if(pthread_create(&th[created],NULL,disc_worker,&pool)==0)created++;
-  disc_worker(&pool);for(int i=0;i<created;i++)pthread_join(th[i],NULL);pthread_mutex_destroy(&pool.mu);
-  int answered=0;for(int i=0;i<np;i++){if(!pool.answers[i])continue;answered++;merge_results(merged,js_arr(pool.answers[i],"results"));cJSON_Delete(pool.answers[i]);}free(pool.answers);return answered;
+typedef struct { RegionPlan*plans;int begin,end,next,series,kind;const char*genre;cJSON**answers;pthread_mutex_t mu; } DiscPool;
+static void *disc_worker(void*a){DiscPool*p=a;for(;;){pthread_mutex_lock(&p->mu);int i=p->next++;pthread_mutex_unlock(&p->mu);if(i>=p->end)break;p->answers[i]=discover(p->series,p->kind,p->genre,&p->plans[i]);}return NULL;}
+/* Regions run in waves of SB_STREAMING_WORKERS (bounded pool + shared HTTP gate). After the first
+   wave, interim() (if any) is called on this worker thread with the merged-so-far array so the
+   caller can show first posters without waiting for every region; the final list is unaffected. */
+static int disc_fetch_all(RegionPlan*plans,int np,int series,int kind,const char*genre,cJSON*merged,void(*interim)(cJSON*,void*),void*iud){
+  if(np<=0)return 0;int answered=0;cJSON**answers=calloc((size_t)np,sizeof*answers);
+  if(!answers){for(int i=0;i<np;i++){cJSON*a=discover(series,kind,genre,&plans[i]);if(!a)continue;answered++;merge_results(merged,js_arr(a,"results"));cJSON_Delete(a);if(i==SB_STREAMING_WORKERS-1&&interim&&np>SB_STREAMING_WORKERS)interim(merged,iud);}return answered;}
+  for(int begin=0;begin<np;begin+=SB_STREAMING_WORKERS){
+    int end=begin+SB_STREAMING_WORKERS<np?begin+SB_STREAMING_WORKERS:np;
+    DiscPool pool;pool.plans=plans;pool.begin=begin;pool.end=end;pool.next=begin;pool.series=series;pool.kind=kind;pool.genre=genre;pool.answers=answers;pthread_mutex_init(&pool.mu,NULL);
+    pthread_t th[SB_STREAMING_WORKERS];int created=0;for(int t=0;t<SB_STREAMING_WORKERS-1;t++)if(pthread_create(&th[created],NULL,disc_worker,&pool)==0)created++;
+    disc_worker(&pool);for(int t=0;t<created;t++)pthread_join(th[t],NULL);pthread_mutex_destroy(&pool.mu);
+    for(int i=begin;i<end;i++){if(!answers[i])continue;answered++;merge_results(merged,js_arr(answers[i],"results"));cJSON_Delete(answers[i]);answers[i]=NULL;}
+    if(begin==0&&interim&&end<np)interim(merged,iud);
+  }
+  free(answers);return answered;
 }
 
 /* ---- worker ----------------------------------------------------------------------------------- */
@@ -186,6 +201,7 @@ static int disc_fetch_all(RegionPlan*plans,int np,int series,int kind,const char
 static pthread_mutex_t fly_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t fly_cv=PTHREAD_COND_INITIALIZER;static char fly_keys[32][240];static int fly_n;
 static int fly_acquire(const char*key){pthread_mutex_lock(&fly_mu);for(;;){int taken=0;for(int i=0;i<fly_n;i++)if(!strcmp(fly_keys[i],key)){taken=1;break;}if(!taken)break;pthread_cond_wait(&fly_cv,&fly_mu);}if(fly_n>=32){pthread_mutex_unlock(&fly_mu);return 0;}copy_str(fly_keys[fly_n++],240,key);pthread_mutex_unlock(&fly_mu);return 1;}
 static void fly_release(const char*key){pthread_mutex_lock(&fly_mu);for(int i=0;i<fly_n;i++)if(!strcmp(fly_keys[i],key)){fly_n--;if(i<fly_n)memcpy(fly_keys[i],fly_keys[fly_n],240);break;}pthread_cond_broadcast(&fly_cv);pthread_mutex_unlock(&fly_mu);}
+static void interim_emit(cJSON*merged,void*ud){StreamReq*r=ud;if(!r->progress)return;int series=type_series(r->type),kind=kind_of(r->kind);if(kind<0)kind=KIND_POPULAR;cJSON*final=final_metas_from_merged(merged,kind,series);ItemList*l=list_from_metas(final,series?"series":"movie",SB_STREAMING_LIMIT,cJSON_GetArraySize(final));cJSON_Delete(final);if(l){l->total=l->n;r->progress(l,r->ud);}}
 static ItemList *streaming_work_inner(StreamReq*r,int*cached,int*total);
 static ItemList *streaming_work(StreamReq*r,int*cached,int*total){int reg=fly_acquire(r->cacheKey);ItemList*l=streaming_work_inner(r,cached,total);if(reg)fly_release(r->cacheKey);return l;}
 static ItemList *streaming_work_inner(StreamReq*r,int*cached,int*total){int series=type_series(r->type),kind,np,attempted=0,answered=0,mergedCount;RegionPlan*plans;cJSON*merged,*sorted,*final,*hit,*empty;const char*type=series?"series":"movie";*cached=0;*total=0;kind=kind_of(r->kind);if(kind<0)kind=KIND_POPULAR;
@@ -195,13 +211,14 @@ static ItemList *streaming_work_inner(StreamReq*r,int*cached,int*total){int seri
  if(kind==KIND_GENRE){int v=genres_exist(series,r->genre);if(v<=0)return list_empty(v<0?-1:0);}
  plans=calloc(160,sizeof*plans); /* every region TMDB lists for these providers (Netflix alone reports 131) */merged=cJSON_CreateArray();final=cJSON_CreateArray();if(!plans||!merged||!final){free(plans);if(merged)cJSON_Delete(merged);if(final)cJSON_Delete(final);return list_empty(-1);}
  np=region_plans(r->svc,series,plans,160);
- attempted=np>0?np:0;answered=disc_fetch_all(plans,np,series,kind,r->genre,merged);
- mergedCount=cJSON_GetArraySize(merged);sorted=sorted_copy(merged,kind,series);if(sorted){append_imdb_metas(sorted,final,series);cJSON_Delete(sorted);}cJSON_Delete(merged);
+ attempted=np>0?np:0;answered=disc_fetch_all(plans,np,series,kind,r->genre,merged,r->progress?interim_emit:NULL,r);
+ mergedCount=cJSON_GetArraySize(merged);sorted=sorted_copy(merged,kind,series);if(sorted){append_imdb_metas(sorted,final,series);cJSON_Delete(sorted);}cJSON_Delete(merged);(void)sorted;
  if(answered>0||np==0){if(cJSON_GetArraySize(final)>0||mergedCount==0)cache_put(r->cacheKey,final);}
  {ItemList*l=list_from_metas(final,type,SB_STREAMING_LIMIT,cJSON_GetArraySize(final));int n=l?l->n:0;cJSON_Delete(final);free(plans);if(!l)return list_empty(-1);*total=n;if(!n&&((attempted&&!answered)||np<0))*total=-1;return l;}}
 static void on_stream_done(int st,const unsigned char*b,size_t n,void*ud){(void)st;(void)b;(void)n;StreamReq*r=ud;void(*cb)(ItemList*,int,void*)=r->cb;void*user=r->ud;ItemList*l=r->list;int cached=r->cached;free(r);if(cb)cb(l?l:list_empty(0),cached,user);else if(l)itemlist_free(l);}
 static void *stream_thread(void*arg){StreamReq*r=arg;int cached=0,total=0;r->list=streaming_work(r,&cached,&total);r->cached=cached;if(r->list)r->list->total=total;net_file("",on_stream_done,r);return NULL;}
-void streaming_catalog(const CatalogDef*d,void(*cb)(ItemList*,int,void*),void*ud){StreamReq*r;pthread_t t;char slug[32]="",type[16]="movie",kind[32]="popular",genre[32]="";const Service*s;int k;if(!d||!streaming_is(d->url)){if(cb){ItemList*l=list_empty(0);if(l)cb(l,0,ud);}return;}
+void streaming_catalog(const CatalogDef*d,void(*cb)(ItemList*,int,void*),void*ud){streaming_catalog_ex(d,cb,NULL,ud);}
+void streaming_catalog_ex(const CatalogDef*d,void(*cb)(ItemList*,int,void*),void(*progress)(ItemList*,void*),void*ud){StreamReq*r;pthread_t t;char slug[32]="",type[16]="movie",kind[32]="popular",genre[32]="";const Service*s;int k;if(!d||!streaming_is(d->url)){if(cb){ItemList*l=list_empty(0);if(l)cb(l,0,ud);}return;}
  {const char*p=d->url+strlen(SB_STREAMING_PREFIX);int f=sscanf(p,"%31[^/]/%15[^/]/%31[^/]/%31[^/]",slug,type,kind,genre);if(f<2){if(cb){ItemList*l=list_empty(0);if(l)cb(l,0,ud);}return;}if(f<3||!kind[0])copy_str(kind,sizeof kind,"popular");if(streq(type,"movies"))copy_str(type,sizeof type,"movie");if(streq(type,"tv"))copy_str(type,sizeof type,"series");}
- s=service_by_slug(slug);if(!s){if(cb){ItemList*l=list_empty(0);if(l)cb(l,0,ud);}return;}k=kind_of(kind);if(k<0)k=KIND_POPULAR;r=calloc(1,sizeof*r);if(!r){if(cb){ItemList*l=list_empty(0);if(l)cb(l,0,ud);}return;}r->svc=s;copy_str(r->type,sizeof r->type,type_series(type)?"series":"movie");copy_str(r->kind,sizeof r->kind,kind);copy_str(r->genre,sizeof r->genre,genre);r->cb=cb;r->ud=ud;snprintf(r->cacheKey,sizeof r->cacheKey,"sbstream:%s:%s:%s:%s:%s",SB_STREAMING_CACHE_VERSION,s->slug,r->type,r->kind,r->genre);r->cacheKey[sizeof r->cacheKey-1]=0;
+ s=service_by_slug(slug);if(!s){if(cb){ItemList*l=list_empty(0);if(l)cb(l,0,ud);}return;}k=kind_of(kind);if(k<0)k=KIND_POPULAR;r=calloc(1,sizeof*r);if(!r){if(cb){ItemList*l=list_empty(0);if(l)cb(l,0,ud);}return;}r->svc=s;copy_str(r->type,sizeof r->type,type_series(type)?"series":"movie");copy_str(r->kind,sizeof r->kind,kind);copy_str(r->genre,sizeof r->genre,genre);r->cb=cb;r->progress=progress;r->ud=ud;snprintf(r->cacheKey,sizeof r->cacheKey,"sbstream:%s:%s:%s:%s:%s",SB_STREAMING_CACHE_VERSION,s->slug,r->type,r->kind,r->genre);r->cacheKey[sizeof r->cacheKey-1]=0;
  if(pthread_create(&t,NULL,stream_thread,r)==0){pthread_detach(t);return;}{int cached=0,total=0;ItemList*l=streaming_work(r,&cached,&total);if(l)l->total=total;if(cb)cb(l?l:list_empty(0),cached,ud);else if(l)itemlist_free(l);free(r);}}

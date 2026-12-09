@@ -1648,8 +1648,9 @@ static void streaming_logos_draw(Board *b, Row *r, int ri, float y, float rowA) 
     gfx_rrect_v(x, fy, cw, ch, 20, SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][0], SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][1]); /* brand gradient behind the tile */
     const Item *it = &r->items.items[i]; float ta = 0; GLuint t = 0;
     if (it->poster[0]) t = img_get(it->poster, (int)cw, (int)ch, &ta);
-    if (t && ta > 0) { float fw = cw, fh = fw / ta; if (fh > ch) { fh = ch; fw = fh * ta; } /* contain: the whole square tile at its own proportions, gradient at its sides */
-      gfx_opacity_push(focused ? 1.0f : 0.92f); gfx_image(t, x + (cw - fw) / 2, fy + (ch - fh) / 2, fw, fh, 0, WHITE_A(255), 0, 0, 1, 1); gfx_opacity_pop(); }
+    if (t && ta > 0) { const float *uv = streaming_service_logo_uv(i); float ua = ta * (uv[2] - uv[0]) / (uv[3] - uv[1]); /* the visible logo's own aspect, not the square canvas's */
+      float fw = cw, fh = fw / ua; if (fh > ch) { fh = ch; fw = fh * ua; } /* contain the measured content bounds: the whole logo, never stretched or cropped, filling the card */
+      gfx_opacity_push(focused ? 1.0f : 0.94f); gfx_image(t, x + (cw - fw) / 2, fy + (ch - fh) / 2, fw, fh, 0, WHITE_A(255), uv[0], uv[1], uv[2], uv[3]); gfx_opacity_pop(); }
     else text_draw(it->name, x + cw / 2, fy + ch / 2 - text_line_height(34) / 2, 34, 700, WHITE_A(230), 0, cw - 40, ALIGN_CENTER); /* loading/failed: name on the brand gradient, never black-only */
     gfx_ring(x, fy, cw, ch, 20, focused ? 3.0f : 1.0f, focused ? WHITE_A(235) : WHITE_A(26));
     if (sc != 1.0f) gfx_scale_pop();

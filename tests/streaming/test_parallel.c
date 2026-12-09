@@ -36,8 +36,11 @@ unsigned char *net_fetch_sync_hdr(const char *url, const char *extraHeader, size
   return reply("{}", len);
 }
 
+static int interim_calls, interim_n;
+static void on_progress(ItemList *l, void *ud) { (void)ud; interim_calls++; interim_n = l ? l->n : -1; if (l) itemlist_free(l); }
+
 int main(void) {
-  StreamReq r; memset(&r, 0, sizeof r); r.svc = &SERVICES[0];
+  StreamReq r; memset(&r, 0, sizeof r); r.svc = &SERVICES[0]; r.progress = on_progress;
   snprintf(r.type, sizeof r.type, "movie"); snprintf(r.kind, sizeof r.kind, "popular");
   snprintf(r.cacheKey, sizeof r.cacheKey, "mock-parallel");
   struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a);
@@ -47,7 +50,8 @@ int main(void) {
   int fails = 0;
   if (!l || l->n != 2) { printf("FAIL parallel results n=%d\n", l ? l->n : -1); fails++; }
   if (elapsed >= 1.0) { printf("FAIL parallel too slow %.3fs (sequential would be ~1.44s)\n", elapsed); fails++; }
-  printf("parallel discover: 24 regions x 60ms in %.3fs, %d deduped titles\n", elapsed, l ? l->n : -1);
+  if (interim_calls < 1 || interim_n != 2) { printf("FAIL interim progressive delivery calls=%d n=%d\n", interim_calls, interim_n); fails++; }
+  printf("parallel discover: 24 regions x 60ms in %.3fs, %d deduped titles, %d interim delivery\n", elapsed, l ? l->n : -1, interim_calls);
   /* duplicate in-flight / cache-key guard: second identical work call must not hang and must return same titles */
   { int c2 = 0, t2 = 0; ItemList *l2 = streaming_work(&r, &c2, &t2); if (!l2 || l2->n != 2) { printf("FAIL second load\n"); fails++; } if (l2) itemlist_free(l2); }
   if (l) itemlist_free(l);

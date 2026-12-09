@@ -44,6 +44,8 @@ int main(void) {
   CHECK(!streaming_folder_slug("tt1234567", slug, sizeof slug), "movie id is not a folder");
   CHECK(streaming_folder_slug("sfolder:netflix", slug, sizeof slug) && !strcmp(slug, "netflix"), "folder id parses");
   for (int i = 0; i < SB_STREAMING_SERVICES; i++) CHECK(!strncmp(streaming_service_logo(i), "https://image.tmdb.org/t/p/", 27), "TMDB logo url");
+  for (int i = 0; i < SB_STREAMING_SERVICES; i++) { const float *uv = streaming_service_logo_uv(i); CHECK(uv[0] >= 0 && uv[1] >= 0 && uv[2] <= 1 && uv[3] <= 1 && uv[2] > uv[0] && uv[3] > uv[1], "logo content bounds valid"); }
+  { const float *nfx = streaming_service_logo_uv(0); CHECK((nfx[2] - nfx[0]) < (nfx[3] - nfx[1]), "Netflix content is tall (fills card height)"); const float *pea = streaming_service_logo_uv(7); CHECK((pea[2] - pea[0]) > 2 * (pea[3] - pea[1]), "Peacock content is a wide wordmark (fills card width)"); }
   int netflix = streaming_categories("netflix", cats, CATS_MAX);
   { static const char *const FIRST6[] = { "New Movies", "New Series", "Popular Movies", "Popular Series", "Top Rated Movies", "Top Rated Series" };
     for (int i = 0; i < 6; i++) CHECK(i < netflix && !strcmp(cats[i].name, FIRST6[i]), "provider page category order"); }
