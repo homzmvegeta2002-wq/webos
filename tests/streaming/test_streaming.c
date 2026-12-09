@@ -40,6 +40,7 @@ int main(void) {
       CHECK(strstr(d.title, streaming_service_name(i)) && strstr(d.title, cats[k].name), "def title");
     }
   }
+  CHECK(streaming_card_h(1600.0f) == 900.0f && streaming_card_h(500.0f) == 281.25f, "provider cards exactly 16:9");
   CHECK(!streaming_folder_slug("tt1234567", slug, sizeof slug), "movie id is not a folder");
   CHECK(streaming_folder_slug("sfolder:netflix", slug, sizeof slug) && !strcmp(slug, "netflix"), "folder id parses");
   for (int i = 0; i < SB_STREAMING_SERVICES; i++) CHECK(!strncmp(streaming_service_logo(i), "https://image.tmdb.org/t/p/", 27), "TMDB logo url");

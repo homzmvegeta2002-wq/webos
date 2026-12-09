@@ -16,3 +16,8 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -O1 -g \
   -I"$ROOT/src" -I"$ROOT/third_party/cjson" \
   "$ROOT/tests/streaming/test_homeslots_streaming.c" "$ROOT/src/core/homeslots.c" "$ROOT/third_party/cjson/cJSON.c" -lpthread -o "$ROOT/build/streaming_homeslots_test"
 "$ROOT/build/streaming_homeslots_test"
+
+cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -Wno-macro-redefined -O1 -g \
+  -I"$ROOT/src" -I"$ROOT/third_party/cjson" -I"$ROOT" \
+  "$ROOT/tests/streaming/test_parallel.c" "$ROOT/third_party/cjson/cJSON.c" -lpthread -o "$ROOT/build/streaming_parallel_test"
+"$ROOT/build/streaming_parallel_test"

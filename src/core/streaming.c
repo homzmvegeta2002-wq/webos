@@ -11,7 +11,8 @@
 
 #define SB_STREAMING_LIMIT 24
 #define SB_STREAMING_RESOLVE_LIMIT 96
-#define SB_STREAMING_MAX_HTTP 4
+#define SB_STREAMING_MAX_HTTP 6
+#define SB_STREAMING_WORKERS 6
 #define SB_STREAMING_TTL_SEC 21600
 #define SB_STREAMING_PROVIDER_TTL_SEC 604800
 #define SB_STREAMING_IMDB_TTL_SEC 2592000
@@ -96,6 +97,7 @@ static int service_id_count(const Service*s,int series){int n=0;const int*ids=se
 static int kind_of(const char*k){if(!k||!*k||streq(k,"popular")||streq(k,"movies")||streq(k,"series"))return KIND_POPULAR;if(streq(k,"new"))return KIND_NEW;if(streq(k,"top_rated"))return KIND_TOP_RATED;if(streq(k,"genre"))return KIND_GENRE;return -1;}
 
 /* ---- public registry -------------------------------------------------------------------------- */
+float streaming_card_h(float w){return w*9.0f/16.0f;}
 int streaming_service_count(void){return SB_STREAMING_SERVICES;}
 const char *streaming_service_name(int i){return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].name:"";}
 const char *streaming_service_slug(int i){return i>=0&&i<SB_STREAMING_SERVICES?SERVICES[i].slug:"";}
@@ -154,17 +156,46 @@ static int cmp_new_m(const void*a,const void*b){const cJSON*x=*(cJSON*const*)a,*
 static cJSON *sorted_copy(const cJSON*m,int kind,int series){int n=cJSON_GetArraySize(m),i=0;const cJSON*x;cJSON**a,*out;if(!n)return cJSON_CreateArray();a=calloc((size_t)n,sizeof*a);if(!a)return NULL;cJSON_ArrayForEach(x,m)a[i++]=(cJSON*)x;qsort(a,(size_t)n,sizeof*a,kind==KIND_NEW?(series?cmp_new_s:cmp_new_m):kind==KIND_TOP_RATED?cmp_rate:cmp_pop);out=cJSON_CreateArray();if(!out){free(a);return NULL;}for(i=0;i<n;i++){cJSON*c=cJSON_Duplicate(a[i],1);if(c)cJSON_AddItemToArray(out,c);}free(a);return out;}
 static void image_url(const char*p,const char*b,char*o,size_t c){if(!p||!*p){o[0]=0;return;}snprintf(o,c,"%s%s",b,p);}
 static cJSON *meta_from_tmdb(const cJSON*m,int series,const char*imdb){cJSON*o=cJSON_CreateObject();char poster[512],bg[512];const char*title=js_str(m,series?"name":"title",""),*date=js_str(m,series?"first_air_date":"release_date","");char yr[5]="";if(!o)return NULL;if(date&&strlen(date)>=4){memcpy(yr,date,4);yr[4]=0;}image_url(js_str(m,"poster_path",""),SB_STREAMING_IMG,poster,sizeof poster);image_url(js_str(m,"backdrop_path",""),SB_STREAMING_BG_IMG,bg,sizeof bg);cJSON_AddStringToObject(o,"id",imdb);cJSON_AddStringToObject(o,"type",series?"series":"movie");cJSON_AddStringToObject(o,"name",title);cJSON_AddStringToObject(o,"poster",poster);cJSON_AddStringToObject(o,"background",bg);cJSON_AddStringToObject(o,"logo","");cJSON_AddStringToObject(o,"description",js_str(m,"overview",""));cJSON_AddStringToObject(o,"releaseInfo",yr);cJSON_AddStringToObject(o,"metaLine",yr);if(yr[0])cJSON_AddNumberToObject(o,"year",atoi(yr));return o;}
-static void append_imdb_metas(cJSON*m,cJSON*out,int series){const cJSON*x;int tries=0;cJSON_ArrayForEach(x,m){char imdb[32];int id=tmdb_id(x);const cJSON*y;int dup=0;cJSON*meta;if(!id||cJSON_GetArraySize(out)>=SB_STREAMING_LIMIT||tries>=SB_STREAMING_RESOLVE_LIMIT)continue;tries++;if(!imdb_for_tmdb(series,id,imdb,sizeof imdb)||!imdb[0])continue;cJSON_ArrayForEach(y,out)if(streq(js_str(y,"id",""),imdb)){dup=1;break;}if(dup)continue;meta=meta_from_tmdb(x,series,imdb);if(meta)cJSON_AddItemToArray(out,meta);}}
+typedef struct { const cJSON **items; int n, series, next; char (*imdb)[32]; pthread_mutex_t mu; } ImdbPool;
+static void *imdb_worker(void*a){ImdbPool*p=a;for(;;){pthread_mutex_lock(&p->mu);int i=p->next++;pthread_mutex_unlock(&p->mu);if(i>=p->n)break;char tmp[32];p->imdb[i][0]=0;if(imdb_for_tmdb(p->series,tmdb_id(p->items[i]),tmp,sizeof tmp))copy_str(p->imdb[i],32,tmp);}return NULL;}
+static void resolve_imdb_parallel(cJSON*m,int series,char (*imdb)[32],const cJSON**items,int *outn){
+  const cJSON*x;int n=0;cJSON_ArrayForEach(x,m){if(n>=SB_STREAMING_RESOLVE_LIMIT)break;if(!tmdb_id(x))continue;items[n++]=x;}*outn=n;memset(imdb,0,(size_t)(n?n:1)*sizeof *imdb);
+  if(!n)return;ImdbPool p;p.items=items;p.n=n;p.series=series;p.next=0;p.imdb=imdb;pthread_mutex_init(&p.mu,NULL);
+  pthread_t th[SB_STREAMING_WORKERS];int created=0;for(int i=0;i<SB_STREAMING_WORKERS-1&&created<SB_STREAMING_WORKERS-1;i++)if(pthread_create(&th[created],NULL,imdb_worker,&p)==0)created++;
+  imdb_worker(&p);for(int i=0;i<created;i++)pthread_join(th[i],NULL);pthread_mutex_destroy(&p.mu);
+}
+static void append_imdb_metas(cJSON*m,cJSON*out,int series){
+  const cJSON *items[SB_STREAMING_RESOLVE_LIMIT];char (*imdb)[32]=calloc(SB_STREAMING_RESOLVE_LIMIT,sizeof *imdb);int n=0;if(!imdb)return;
+  resolve_imdb_parallel(m,series,imdb,items,&n);
+  for(int i=0;i<n&&cJSON_GetArraySize(out)<SB_STREAMING_LIMIT;i++){const cJSON*x=items[i],*y;int dup=0;cJSON*meta;if(!imdb[i][0])continue;cJSON_ArrayForEach(y,out)if(streq(js_str(y,"id",""),imdb[i])){dup=1;break;}if(dup)continue;meta=meta_from_tmdb(x,series,imdb[i]);if(meta)cJSON_AddItemToArray(out,meta);}
+  free(imdb);
+}
+
+/* ---- parallel region discovery (bounded workers + shared HTTP gate; merge in region order) ----- */
+typedef struct { RegionPlan*plans;int n,next,series,kind;const char*genre;cJSON**answers;pthread_mutex_t mu; } DiscPool;
+static void *disc_worker(void*a){DiscPool*p=a;for(;;){pthread_mutex_lock(&p->mu);int i=p->next++;pthread_mutex_unlock(&p->mu);if(i>=p->n)break;p->answers[i]=discover(p->series,p->kind,p->genre,&p->plans[i]);}return NULL;}
+static int disc_fetch_all(RegionPlan*plans,int np,int series,int kind,const char*genre,cJSON*merged){
+  if(np<=0)return 0;DiscPool pool;pool.plans=plans;pool.n=np;pool.next=0;pool.series=series;pool.kind=kind;pool.genre=genre;pool.answers=calloc((size_t)np,sizeof*pool.answers);if(!pool.answers){int answered=0;for(int i=0;i<np;i++){cJSON*a=discover(series,kind,genre,&plans[i]);if(!a)continue;answered++;merge_results(merged,js_arr(a,"results"));cJSON_Delete(a);}return answered;}
+  pthread_mutex_init(&pool.mu,NULL);pthread_t th[SB_STREAMING_WORKERS];int created=0;for(int i=0;i<SB_STREAMING_WORKERS-1;i++)if(pthread_create(&th[created],NULL,disc_worker,&pool)==0)created++;
+  disc_worker(&pool);for(int i=0;i<created;i++)pthread_join(th[i],NULL);pthread_mutex_destroy(&pool.mu);
+  int answered=0;for(int i=0;i<np;i++){if(!pool.answers[i])continue;answered++;merge_results(merged,js_arr(pool.answers[i],"results"));cJSON_Delete(pool.answers[i]);}free(pool.answers);return answered;
+}
 
 /* ---- worker ----------------------------------------------------------------------------------- */
-static ItemList *streaming_work(StreamReq*r,int*cached,int*total){int series=type_series(r->type),kind,np,i,attempted=0,answered=0,mergedCount;RegionPlan*plans;cJSON*merged,*sorted,*final,*hit,*empty;const char*type=series?"series":"movie";*cached=0;*total=0;kind=kind_of(r->kind);if(kind<0)kind=KIND_POPULAR;
+/* one in-flight load per cache key: a second caller waits, then serves the cache the first filled */
+static pthread_mutex_t fly_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t fly_cv=PTHREAD_COND_INITIALIZER;static char fly_keys[32][240];static int fly_n;
+static int fly_acquire(const char*key){pthread_mutex_lock(&fly_mu);for(;;){int taken=0;for(int i=0;i<fly_n;i++)if(!strcmp(fly_keys[i],key)){taken=1;break;}if(!taken)break;pthread_cond_wait(&fly_cv,&fly_mu);}if(fly_n>=32){pthread_mutex_unlock(&fly_mu);return 0;}copy_str(fly_keys[fly_n++],240,key);pthread_mutex_unlock(&fly_mu);return 1;}
+static void fly_release(const char*key){pthread_mutex_lock(&fly_mu);for(int i=0;i<fly_n;i++)if(!strcmp(fly_keys[i],key)){fly_n--;if(i<fly_n)memcpy(fly_keys[i],fly_keys[fly_n],240);break;}pthread_cond_broadcast(&fly_cv);pthread_mutex_unlock(&fly_mu);}
+static ItemList *streaming_work_inner(StreamReq*r,int*cached,int*total);
+static ItemList *streaming_work(StreamReq*r,int*cached,int*total){int reg=fly_acquire(r->cacheKey);ItemList*l=streaming_work_inner(r,cached,total);if(reg)fly_release(r->cacheKey);return l;}
+static ItemList *streaming_work_inner(StreamReq*r,int*cached,int*total){int series=type_series(r->type),kind,np,attempted=0,answered=0,mergedCount;RegionPlan*plans;cJSON*merged,*sorted,*final,*hit,*empty;const char*type=series?"series":"movie";*cached=0;*total=0;kind=kind_of(r->kind);if(kind<0)kind=KIND_POPULAR;
  hit=cached_array(r->cacheKey,SB_STREAMING_TTL_SEC);if(hit){ItemList*l=list_from_metas(hit,type,SB_STREAMING_LIMIT,cJSON_GetArraySize(hit));cJSON_Delete(hit);*cached=1;*total=l?l->n:0;return l;}
  if(!service_id_count(r->svc,series)){empty=cJSON_CreateArray();if(empty){cache_put(r->cacheKey,empty);cJSON_Delete(empty);}return list_empty(0);}
  if(!tmdb_has_key())return list_empty(0);
  if(kind==KIND_GENRE){int v=genres_exist(series,r->genre);if(v<=0)return list_empty(v<0?-1:0);}
  plans=calloc(160,sizeof*plans); /* every region TMDB lists for these providers (Netflix alone reports 131) */merged=cJSON_CreateArray();final=cJSON_CreateArray();if(!plans||!merged||!final){free(plans);if(merged)cJSON_Delete(merged);if(final)cJSON_Delete(final);return list_empty(-1);}
  np=region_plans(r->svc,series,plans,160);
- for(i=0;i<np;i++){cJSON*a;attempted++;a=discover(series,kind,r->genre,&plans[i]);if(!a)continue;answered++;merge_results(merged,js_arr(a,"results"));cJSON_Delete(a);}
+ attempted=np>0?np:0;answered=disc_fetch_all(plans,np,series,kind,r->genre,merged);
  mergedCount=cJSON_GetArraySize(merged);sorted=sorted_copy(merged,kind,series);if(sorted){append_imdb_metas(sorted,final,series);cJSON_Delete(sorted);}cJSON_Delete(merged);
  if(answered>0||np==0){if(cJSON_GetArraySize(final)>0||mergedCount==0)cache_put(r->cacheKey,final);}
  {ItemList*l=list_from_metas(final,type,SB_STREAMING_LIMIT,cJSON_GetArraySize(final));int n=l?l->n:0;cJSON_Delete(final);free(plans);if(!l)return list_empty(-1);*total=n;if(!n&&((attempted&&!answered)||np<0))*total=-1;return l;}}

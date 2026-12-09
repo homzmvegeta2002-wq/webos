@@ -1637,7 +1637,7 @@ static void streaming_logos_draw(Board *b, Row *r, int ri, float y, float rowA) 
   int rtl = app_rtl(), active = focusOn(b) && ri == b->rowIdx; float a = rowA;
   if (a <= 0.001f) return;
   text_draw(T(r->title), rtl ? SB_W - 52 : 52, y + 18 * GK(r), title_px(r), 700, WHITE_A(255), -0.3f, SB_W - 104, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
-  float cy = y + 18 * GK(r) + text_line_height(title_px(r)) + 26 * GK(r), step = step_of(r), off = r->off.v, cw = card_w(r), ch = card_h(r);
+  float cy = y + 18 * GK(r) + text_line_height(title_px(r)) + 26 * GK(r), step = step_of(r), off = r->off.v, cw = card_w(r), ch = streaming_card_h(cw); /* exactly 16:9 */
   int i0 = (int)(off / step) - 1, i1 = (int)((off + SB_W - 48) / step) + 1; if (i0 < 0) i0 = 0; if (i1 > r->items.n - 1) i1 = r->items.n - 1;
   if (a < 1) gfx_opacity_push(a);
   for (int pass = 0; pass < 2; pass++) for (int i = i0; i <= i1; i++) {
