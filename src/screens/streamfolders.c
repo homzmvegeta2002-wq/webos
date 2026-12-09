@@ -91,7 +91,8 @@ static void enter(const void *p) {
 static void leave(void) { close_all(); }
 
 static void do_back(void) {
-  if (F.mode == 1) { F.mode = 0; F.row = F.fullRow; return; }
+  if (F.mode == 1) { F.mode = 0; F.row = F.fullRow; F.col = -1; /* back from a full category to its row: the row header, as the chevron's OK left it (never a full list's absolute index) */
+    return; }
   close_all();
 }
 /* pointer targets (the Magic Remote click path goes through these, never through key() alone) */

@@ -1028,12 +1028,13 @@ void app_pointer_button(int down, float x, float y) {
     if (d->shield || !d->focus) return;
     d->focus(d->a, d->b); ptr_keep(d); PTR.down = 1; crumbClick = 1; key_core(K_OK, 1, 0); crumbClick = 0; /* OK pressed (held: the card's menu) */
     return; }
+  int dn = PTR.down; PTR.down = 0; /* the release is this press's: the press state clears first, then the dedupe window may eat it */
   if (PTR.eatUp) { PTR.eatUp = 0; return; }
-  int dn = PTR.down; PTR.down = 0; if (!dn) return;
+  if (!dn) return;
   if (dn == 2) { extern void player_ptr(int type, float x, float y); player_ptr(2, x, y); return; }
   if (dn == 4) { key_core(K_OK, 0, 0); return; }
   if (dn == 1) { key_core(K_OK, 0, 0); return; }
-  const Hit *d = hit_at(x, y); if (d && hit_same(d, &PTR.act)) PTR.act.act(PTR.act.a, PTR.act.b); /* released on it: its own action */
+  const Hit *d = hit_at(x, y); if (d && hit_same(d, &PTR.act)) { Hit fired = PTR.act; PTR.act.focus = NULL; PTR.act.act = NULL; PTR.act.a = 0; PTR.act.b = 0; PTR.act.shield = 0; fired.act(fired.a, fired.b); } /* released on it: its own action; the hit is consumed so no stale release fires it twice */
 }
 /* the wheel = the Up/Down arrows (Left/Right for a sideways wheel), one per notch; it leaves the pointer out */
 void app_pointer_wheel(float dx, float dy) { double now = NOW; if (saver_on()) return; if (now - PTR.wheelAt < PTR_WHEEL || (!dx && !dy)) return; PTR.wheelAt = now; PTR.activeAt = now; idle_touch(); /* (scrolling is use: the pointer stays up) */ int k = dy > 0 ? K_UP : dy < 0 ? K_DOWN : dx > 0 ? K_RIGHT : K_LEFT; key_core(app_mirror_key(k), 1, 0); key_core(k, 0, 0); }

@@ -7,6 +7,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; mkdir -p "$ROOT/build"; cd "$ROOT" 
 if grep -q 'F\.gen = 1' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL generation reset to 1"; exit 1; fi
 if grep -q 'gfx_alpha_tex' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL alpha-only logo/poster draw"; exit 1; fi
 if ! grep -q 'page_poster_act' "$ROOT/src/screens/streamfolders.c" || ! grep -q 'full_poster_act' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL poster pointer targets missing"; exit 1; fi
+if ! grep -q 'int dn = PTR.down; PTR.down = 0;' "$ROOT/src/core/app.c"; then echo "FAIL pointer release must clear the press state before the dedupe window eats it"; exit 1; fi
+if ! grep -q 'Hit fired = PTR.act' "$ROOT/src/core/app.c"; then echo "FAIL pointer release must consume (null) the fired act hit"; exit 1; fi
+if ! grep -q 'F.mode = 0; F.row = F.fullRow; F.col = -1;' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL full-category Back must reset the page focus"; exit 1; fi
 for f in "$ROOT"/assets/streaming/*.png; do [ -s "$f" ] || { echo "FAIL missing bundled logo $f"; exit 1; }; done
 echo "streaming source guards ok"
 cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -O1 -g \
