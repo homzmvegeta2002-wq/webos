@@ -106,15 +106,39 @@ const char *streaming_service_logo(int i){return i>=0&&i<SB_STREAMING_SERVICES?S
 int streaming_is(const char*u){return u&&!strncmp(u,SB_STREAMING_PREFIX,strlen(SB_STREAMING_PREFIX));}
 int streaming_folder_id(const char*slug,char*out,size_t cap){if(!slug||!out||!cap)return 0;int n=snprintf(out,cap,SB_STREAMING_FOLDER_ID"%s",slug);return n>0&&(size_t)n<cap;}
 int streaming_folder_slug(const char*id,char*out,size_t cap){if(!id||!out||!cap)return 0;const char*p=strstr(id,SB_STREAMING_FOLDER_ID);if(!p)return 0;p+=strlen(SB_STREAMING_FOLDER_ID);if(!*p)return 0;copy_str(out,cap,p);return 1;}
+/* AIOMetadata (ElfHosted) FlixPatrol Top 10, as an add-on catalog section inside the matching providers:
+   the add-on transport (sb_catalog) fetches and caches it like any installed add-on catalog. The base is the
+   installed AIOMetadata addon's own transport when the user has one; otherwise the supplied instance below.
+   Weak so test harnesses that link this file alone take the supplied-instance path. */
+extern cJSON *sb_addons(void) __attribute__((weak));
+extern void addon_base(const cJSON *ad, char *out, size_t cap) __attribute__((weak));
+extern int sb_addon_on(const cJSON *ad) __attribute__((weak));
+#define SB_AIOMETA_BASE "https://aiometadata.elfhosted.com/stremio/d82c1ece-d031-48c9-9b03-0dc9275674da"
+static const char *aiometa_token(const char*slug){ /* our provider slug -> the manifest's FlixPatrol token */
+  static const struct { const char *slug, *token; } MAP[] = {
+    { "netflix", "netflix" }, { "prime-video", "amazon-prime" }, { "disney-plus", "disney" },
+    { "hbo-max", "hbo-max" }, { "apple-tv-plus", "apple-tv" }, { "paramount-plus", "paramount" },
+    { "hulu", "hulu" }, { "peacock", "peacock" }, { "crunchyroll", "crunchyroll" }, { "discovery-plus", "discovery-plus" } };
+  if (!slug) return NULL;
+  for (unsigned i = 0; i < sizeof MAP / sizeof MAP[0]; i++) if (streq(MAP[i].slug, slug)) return MAP[i].token;
+  return NULL;
+}
+static int aiometa_base(char*out,size_t cap){
+  if (sb_addons && addon_base && sb_addon_on) { cJSON *a = sb_addons(); const cJSON *ad;
+    if (a) cJSON_ArrayForEach(ad, a) { if (!sb_addon_on(ad)) continue; if (streq(js_str(js_obj(ad, "manifest"), "id", ""), "aio-metadata")) { addon_base(ad, out, cap); if (out[0]) return 1; } } }
+  copy_str(out, cap, SB_AIOMETA_BASE); return out[0] != 0;
+}
 int streaming_categories(const char*slug,StreamingCategory*out,int max){
   const Service*s=service_by_slug(slug);int n=0;if(!s||!out||max<=0)return 0;
   for(int i=0;i<NCATEGORIES&&n<max;i++){const StreamingCategory*c=&CATEGORIES[i];int series=type_series(c->type);if(!service_id_count(s,series))continue;if(streq(c->kind,"genre")&&!c->genre[0])continue;out[n++]=*c;}
+  if(aiometa_token(slug)&&n+2<=max){int at=n<6?n:6;memmove(&out[at+2],&out[at],(size_t)(n-at)*sizeof *out);out[at]=(StreamingCategory){ "Top 10 Movies", "movie", "top10", "" };out[at+1]=(StreamingCategory){ "Top 10 Series", "series", "top10", "" };n+=2;} /* after New/Popular/Top Rated: an extra section, the TMDB catalogs stay as they were */
   return n;
 }
 int streaming_category_def(const char*slug,const StreamingCategory*cat,CatalogDef*out){
   const Service*s=service_by_slug(slug);if(!s||!cat||!out)return 0;memset(out,0,sizeof*out);
   snprintf(out->title,sizeof out->title,"%s · %s",s->name,cat->name);copy_str(out->type,sizeof out->type,cat->type);snprintf(out->key,sizeof out->key,"sbstream_%s_%s_%s_%s",s->slug,cat->type,cat->kind,cat->genre);snprintf(out->okey,sizeof out->okey,"%s",out->key);
-  if(cat->genre[0])snprintf(out->url,sizeof out->url,"%s%s/%s/%s/%s",SB_STREAMING_PREFIX,s->slug,cat->type,cat->kind,cat->genre);
+  if(streq(cat->kind,"top10")){const char*tok=aiometa_token(s->slug);char base[600];if(!tok||!aiometa_base(base,sizeof base))return 0;snprintf(out->url,sizeof out->url,"%s/catalog/%s/flixpatrol.%s.us.%s.json?genre=None",base,cat->type,tok,cat->type); /* the add-on's own catalog URL: sb_catalog fetches it like any installed add-on */
+  } else if(cat->genre[0])snprintf(out->url,sizeof out->url,"%s%s/%s/%s/%s",SB_STREAMING_PREFIX,s->slug,cat->type,cat->kind,cat->genre);
   else snprintf(out->url,sizeof out->url,"%s%s/%s/%s",SB_STREAMING_PREFIX,s->slug,cat->type,cat->kind);return 1;
 }
 

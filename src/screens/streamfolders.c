@@ -6,6 +6,7 @@
 #include "core/streaming.h"
 #include "core/net.h"
 #include "core/hit.h"
+#include "platform/plat.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -33,7 +34,7 @@ static struct {
   int row, col, firstRow, rowOff;   /* page focus: col -1 = row header; rowOff = focused row's poster scroll */
   int fullRow, fullFocus, fullFirst;
   float enterAt;
-  char slug[32], name[64];
+  char slug[32], name[64], logoUrl[1100];
   CatState cats[64]; int ncats;
 } F;
 
@@ -70,7 +71,8 @@ static void load_cat(int idx) {
   if (idx < 0 || idx >= F.ncats || F.cats[idx].state) return;
   F.cats[idx].state = 1; F.cats[idx].startAt = app_now();
   if (!streaming_category_def(F.slug, &F.cats[idx].cat, &F.cats[idx].def)) { F.cats[idx].state = 2; return; }
-  streaming_catalog_ex(&F.cats[idx].def, on_cat, on_cat_progress, (void *)(uintptr_t)(F.gen * 128 + idx));
+  if (streaming_is(F.cats[idx].def.url)) streaming_catalog_ex(&F.cats[idx].def, on_cat, on_cat_progress, (void *)(uintptr_t)(F.gen * 128 + idx));
+  else sb_catalog(&F.cats[idx].def, on_cat, (void *)(uintptr_t)(F.gen * 128 + idx)); /* an add-on catalog (AIOMetadata Top 10): the add-on transport, with its disk cache */
 }
 static void open_title(const Item *src) {
   Item it = *src;
@@ -82,7 +84,7 @@ static void enter(const void *p) {
   const char *slug = p; if (!slug || !*slug) return;
   close_all(); { int gen = F.gen + 1; memset(&F, 0, sizeof F); F.gen = gen; } /* unique per opening, never reset: a stale reply can never match a new provider */
   snprintf(F.slug, sizeof F.slug, "%s", slug);
-  for (int i = 0; i < streaming_service_count(); i++) if (!strcmp(streaming_service_slug(i), slug)) { snprintf(F.name, sizeof F.name, "%s", streaming_service_name(i)); break; }
+  for (int i = 0; i < streaming_service_count(); i++) if (!strcmp(streaming_service_slug(i), slug)) { snprintf(F.name, sizeof F.name, "%s", streaming_service_name(i)); snprintf(F.logoUrl, sizeof F.logoUrl, "file://%s/%s", plat_asset_dir(), streaming_service_logo(i)); break; } /* the provider's bundled logo (the folder's title artwork), no CDN */
   StreamingCategory tmp[64]; int n = streaming_categories(slug, tmp, 64);
   for (int i = 0; i < n; i++) { F.cats[i].cat = tmp[i]; F.cats[i].state = 0; F.cats[i].list = NULL; }
   F.ncats = n; F.open = 1; F.enterAt = app_now(); F.row = 0; F.col = -1;
@@ -166,12 +168,28 @@ static int origin(float *x, float *y) {
   return 1;
 }
 
+static const char *hero_bg(void) { /* the folder's hero artwork (Nuvio-style): the first loaded item's real backdrop, never invented */
+  if (F.mode == 1) { CatState *c = &F.cats[F.fullRow]; return (c->list && c->list->n && c->list->items[0].background[0]) ? c->list->items[0].background : NULL; }
+  for (int i = 0; i < F.ncats; i++) { CatState *c = &F.cats[i]; if (c->list && c->list->n && c->list->items[0].background[0]) return c->list->items[0].background; }
+  return NULL;
+}
+static void draw_hero(void) {
+  const char *bg = hero_bg(); if (!bg) return;
+  float asp = 0; GLuint t = img_get(bg, 960, 160, &asp); if (!t || asp <= 0) return; /* still loading: the plain gradient header stands alone */
+  float u0, v0, u1, v1; img_cover_uv(asp, SB_W / HEAD_H, 1, &u0, &v0, &u1, &v1);
+  gfx_opacity_push(0.45f); gfx_image(t, 0, 0, SB_W, HEAD_H, 0, WHITE_A(255), u0, v0, u1, v1); gfx_opacity_pop();
+  gfx_rrect_v(0, 0, SB_W, HEAD_H, 0, RGBA(8, 8, 10, 150), RGBA(14, 13, 20, 255)); /* readable header, blending into the page below */
+}
 static void draw_header(const char *title) {
   /* No fullscreen control: the app window is already fullscreen on webOS, and a poster-size
      toggle dressed as fullscreen would be misleading. Back (arrow and remote) closes the page. */
   text_draw("<", PAD, 30, 42, 700, WHITE_A(235), 0, 0, ALIGN_LEFT);
   hit_add(PAD - 8, 22, 64, 64, back_focus, back_act, 0, 0);
-  text_draw(title, PAD + 42, 38, 40, 700, WHITE_A(255), -0.5f, 0, ALIGN_LEFT);
+  float tx = PAD + 42;
+  if (F.logoUrl[0]) { float ta = 0; GLuint t = img_get(F.logoUrl, 320, 48, &ta); /* the provider's bundled logo, contain-fitted: whole mark, never stretched */
+    if (t && ta > 0) { float fh = 44, fw = fh * ta; if (fw > 230) { fw = 230; fh = fw / ta; }
+      gfx_image(t, tx, 36 + (44 - fh) / 2, fw, fh, 0, WHITE_A(255), 0, 0, 1, 1); tx += fw + 18; } }
+  text_draw(title, tx, 38, 40, 700, WHITE_A(255), -0.5f, 0, ALIGN_LEFT);
 }
 static void draw_poster(const Item *it, float x, float y, float w, float h, int active, HitFn focus, HitFn act, int a, int b) {
   hit_add(x, y, w, h, focus, act, a, b); /* pointer hover focuses, click (act on release) opens this exact title */
@@ -214,6 +232,7 @@ static void draw(void) {
   if (!F.open || app_overlay != &screen) return; /* detached (a title page opened over us): the seen-overlay draw must not cover it or register hits over it; tick() reattaches on Home */
   gfx_rrect_v(0, 0, SB_W, SB_H, 0, RGB(8, 8, 10), RGB(14, 13, 20));
   float k = 1 - expf(-(float)(app_now() - F.enterAt) * 6); if (k > 1) k = 1; gfx_opacity_push(k);
+  draw_hero();
   char title[160];
   if (F.mode == 1) snprintf(title, sizeof title, "%s - %s", F.name, F.cats[F.fullRow].cat.name); else snprintf(title, sizeof title, "%s", F.name);
   draw_header(title);

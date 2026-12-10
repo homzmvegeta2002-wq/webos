@@ -36,7 +36,7 @@ static void drain(void) { /* an id that came from the phone since the last look 
   if (kg) gen++;
 }
 void trakt_init(void) {
-  if (inited) return; inited = 1;
+  if (inited) return; inited = 1; srand((unsigned)(time(NULL) ^ clock())); /* the 429 backoff's jitter */
   snprintf(keyPath, sizeof keyPath, "%s/trakt.key", store_data_dir());
   FILE *f = fopen(keyPath, "rb"); if (f) { char t[200]; size_t n = fread(t, 1, sizeof t - 1, f); t[n] = 0; fclose(f); strip_ws(t, key, sizeof key); if (!key_ok(key)) key[0] = 0; }
   httpd_set_trakt_handler(key_from_phone);
@@ -47,12 +47,16 @@ int trakt_has_key(void) { drain(); return key[0] || builtin[0]; }
 void trakt_key_clear(void) { drain(); remove(keyPath); key[0] = 0; gen++; }
 unsigned trakt_generation(void) { drain(); return gen; }
 const char *trakt_client_id(void) { drain(); return key[0] ? key : builtin; }
-/* Trakt's "too many requests" (429): a minute with no calls, the reviews show the other sources meanwhile */
-static time_t pausedTo;
+/* Trakt's "too many requests" (429): honor Retry-After when sent, else bounded exponential backoff (60s doubling,
+   base capped at 900s) plus jitter; a success clears the streak. Never retried immediately or indefinitely: while
+   paused, calls are skipped (the reviews and rows show other sources meanwhile). */
+static time_t pausedTo; static int raStreak;
 typedef struct { NetCb cb; void *ud; char path[96]; } Fwd; /* path: the call, for its line when it fails */
 static void on_answer(int st, const unsigned char *body, size_t len, void *ud) {
-  Fwd f = *(Fwd *)ud; free(ud); if (st == 429) { pausedTo = time(NULL) + 60; fprintf(stderr, "[trakt] 429: no calls for a minute\n"); }
-  else if (st != 200 && st != -1) fprintf(stderr, "[trakt] %s: %s %d\n", f.path, st ? "HTTP" : "no answer", st); /* (the reviews' and lists' calls: a failure says which call and why) */
+  Fwd f = *(Fwd *)ud; free(ud);
+  if (st == 429) { int ra = net_retry_after_sec(); long wait = ra > 0 ? ra : (60L << (raStreak < 3 ? raStreak : 3)); if (wait > 900) wait = 900; wait += rand() % 30; raStreak++; pausedTo = time(NULL) + wait; fprintf(stderr, "[trakt] 429: no calls for %ld s\n", wait); }
+  else if (st == 200) raStreak = 0;
+  else if (st != -1) fprintf(stderr, "[trakt] %s: %s %d\n", f.path, st ? "HTTP" : "no answer", st); /* (the reviews' and lists' calls: a failure says which call and why) */
   f.cb(st, body, len, f.ud);
 }
 unsigned trakt_request(const char *path, NetCb cb, void *ud) {

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <errno.h>
 #include <time.h>
 #include <pthread.h>
 #include <curl/curl.h>
@@ -70,6 +71,7 @@ typedef struct Req {
   int size; double total;  /* net_size: only the headers are read */
   int file;                /* net_file: url is a local path */
   double startMs;          /* when a worker took it (monotonic ms): net_running_ms */
+  long retryAfter;         /* this response's Retry-After seconds (0 = none): written by its own worker, read by net_pump after the mutex handoff */
   struct Req *next;
 } Req;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -89,10 +91,22 @@ static size_t on_data(char *p, size_t s, size_t n, void *ud) {
   if (r->len + add + 1 > r->cap) { r->cap = (r->len + add + 1) * 2; r->body = realloc(r->body, r->cap); }
   memcpy(r->body + r->len, p, add); r->len += add; r->body[r->len] = 0; return add;
 }
+/* a response's Retry-After (seconds; http-date values are not parsed), kept on its own Req: the worker that
+   owns the request writes it, net_pump (main thread) copies it out at delivery across the same mutex handoff
+   every other field already crosses, so no shared mutable state is ever raced. Parsed with strtol and clamped
+   (ERANGE or > a day -> a day), so no narrowing conversion can occur anywhere downstream. */
+static void retry_after_note(Req *r, const char *h) { char *end; long v; if (!r) return; errno = 0; v = strtol(h + 12, &end, 10); if (end == h + 12) return; while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') end++; if (*end) return; if (errno == ERANGE) { if (v < 0) return; v = 86400; } else if (v > 86400) v = 86400; if (v > 0) r->retryAfter = v; }
+static size_t on_hdr_ra(char *p, size_t s, size_t n, void *ud) { Req *r = ud; size_t len = s * n; char h[128]; size_t k = len < sizeof h - 1 ? len : sizeof h - 1; memcpy(h, p, k); h[k] = 0;
+  if (!strncasecmp(h, "retry-after:", 12)) retry_after_note(r, h); return len; }
+/* the last delivered response's Retry-After: written and read on the main thread only (net_pump sets it just
+   before the callback, so a callback reads its own response's value) */
+static long lastRaSec; static unsigned lastRaAtTicks;
+int net_retry_after_sec(void) { if (!lastRaSec || SDL_GetTicks() - lastRaAtTicks > 600000) return 0; return (int)lastRaSec; }
 /* net_size: "Content-Range: bytes 0-0/<total>" (a 200 instead: its Content-Length); each redirect starts over */
 static size_t on_header(char *p, size_t s, size_t n, void *ud) {
   Req *r = ud; size_t len = s * n; char h[256]; size_t k = len < sizeof h - 1 ? len : sizeof h - 1; memcpy(h, p, k); h[k] = 0;
   if (!strncmp(h, "HTTP/", 5)) { r->total = 0; r->status = atoi(strchr(h, ' ') ? strchr(h, ' ') + 1 : "0"); }
+  else if (!strncasecmp(h, "retry-after:", 12)) retry_after_note(r, h);
   else if (!strncasecmp(h, "content-range:", 14)) { char *sl = strrchr(h, '/'); if (sl) r->total = atof(sl + 1); }
   else if (!strncasecmp(h, "content-length:", 15) && r->status == 200) r->total = atof(h + 15);
   return len;
@@ -203,6 +217,7 @@ static void perform(Req *r) {
   f_easy_setopt(c, CURLOPT_USERAGENT, ua()); if (!r->size) f_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
   if (caPath[0]) f_easy_setopt(c, CURLOPT_CAINFO, caPath);
   if (r->size) { f_easy_setopt(c, CURLOPT_TIMEOUT_MS, 10000L); f_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_header); f_easy_setopt(c, CURLOPT_HEADERDATA, r); f_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_size_data); hs = f_slist_append(hs, "Range: bytes=0-0"); }
+  else { f_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_hdr_ra); f_easy_setopt(c, CURLOPT_HEADERDATA, r); } /* watch for Retry-After (429 politeness); body handling unchanged */
   /* one header per line; one the caller names (User-Agent...) replaces curl's own */
   for (char *h = r->hdr, *nl; h && *h; h = nl ? nl + 1 : NULL) { nl = strchr(h, '\n'); if (nl) *nl = 0; if (*h) hs = f_slist_append(hs, h); if (nl) *nl = '\n'; }
   if (r->post) { if (r->ctype) { if (*r->ctype) { char ct[160]; snprintf(ct, sizeof ct, "Content-Type: %s", r->ctype); hs = f_slist_append(hs, ct); } } else if (!r->postLen) hs = f_slist_append(hs, "Content-Type: application/json");
@@ -379,6 +394,7 @@ void net_pump(void) {
     Req *r = rev; rev = r->next;
     curBody = r->body; curJson = r->json; r->json = NULL;
     { static int slowLog = -1; if (slowLog < 0) slowLog = getenv("SB_SLOWLOG") != NULL; Uint32 tc0 = slowLog ? SDL_GetTicks() : 0;
+      lastRaSec = r->retryAfter; lastRaAtTicks = SDL_GetTicks(); /* this response's Retry-After, for its callback (main thread only) */
       if (r->cb) { if (r->cancelled) r->cb(-1, NULL, 0, r->ud); else r->cb(r->status, r->body ? r->body : (const unsigned char *)"", r->len, r->ud); }
       if (slowLog && SDL_GetTicks() - tc0 > 6) fprintf(stderr, "[netcb] %u ms for %.120s (%zu bytes)\n", SDL_GetTicks() - tc0, r->url, r->len); } /* development: which answers cost a frame */
     if (curJson) net_json_free(curJson); curJson = NULL; curBody = NULL; /* the callback did not want the tree */

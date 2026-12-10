@@ -29,6 +29,7 @@ void     net_pump(void);           /* delivers finished requests; call once per 
 /* inside a callback: the JSON body, already parsed on the network worker (else parsed now); the caller owns the tree */
 struct cJSON *net_json(const unsigned char *body);
 void     net_json_free(struct cJSON *j);   /* a parsed answer freed off the drawing thread */
+int      net_retry_after_sec(void); /* the last Retry-After (seconds) any response carried; 0 if none or stale */
 int      net_pending(void);
 int      net_running_ms(unsigned id); /* how long a worker has been on this request: -1 while queued or once it is done */
 /* synchronous fetch for worker threads of other modules (images); returns malloc'd body or NULL */

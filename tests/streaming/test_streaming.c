@@ -36,7 +36,7 @@ int main(void) {
     CHECK((series && has_cat(cats, n, "New Series") && has_cat(cats, n, "Top Rated Series")) || !series, "series categories");
     for (int k = 0; k < n; k++) {
       CHECK(streaming_category_def(streaming_service_slug(i), &cats[k], &d), "def built");
-      CHECK(streaming_is(d.url) && strstr(d.url, streaming_service_slug(i)), "provider-specific url");
+      CHECK((!strcmp(cats[k].kind, "top10") && strstr(d.url, "flixpatrol.")) || (streaming_is(d.url) && strstr(d.url, streaming_service_slug(i))), "provider-specific url");
       CHECK(strstr(d.title, streaming_service_name(i)) && strstr(d.title, cats[k].name), "def title");
     }
   }
@@ -62,5 +62,16 @@ int main(void) {
   int criterion = streaming_categories("criterion", cats, CATS_MAX); CHECK(!has_cat(cats, criterion, "Popular Series"), "no invented Criterion series");
   int hayu = streaming_categories("hayu", cats, CATS_MAX); CHECK(!has_cat(cats, hayu, "Popular Movies"), "no invented Hayu movies");
   int mubi = streaming_categories("mubi", cats, CATS_MAX); CHECK(!has_cat(cats, mubi, "Popular Series"), "no invented Mubi series");
+  { /* AIOMetadata Top 10 (FlixPatrol US): an extra labelled section for the 10 advertised providers only */
+    static const char *const TEN[] = { "netflix", "prime-video", "disney-plus", "hbo-max", "apple-tv-plus", "paramount-plus", "hulu", "peacock", "crunchyroll", "discovery-plus" };
+    static const char *const NOTTEN[] = { "starz", "amc-plus", "crave", "criterion", "curiosity-stream", "hayu", "magellan", "mgm-plus", "mubi", "pluto-tv", "shudder", "tubi-tv" };
+    for (unsigned k = 0; k < sizeof TEN / sizeof *TEN; k++) {
+      int n = streaming_categories(TEN[k], cats, CATS_MAX);
+      CHECK(n > 7 && !strcmp(cats[6].name, "Top 10 Movies") && !strcmp(cats[6].kind, "top10") && !strcmp(cats[6].type, "movie"), "top10 movies after top rated");
+      CHECK(n > 7 && !strcmp(cats[7].name, "Top 10 Series") && !strcmp(cats[7].kind, "top10") && !strcmp(cats[7].type, "series"), "top10 series after top rated");
+      for (int j = 6; j < 8; j++) { CHECK(streaming_category_def(TEN[k], &cats[j], &d), "top10 def built"); CHECK(!streaming_is(d.url) && strstr(d.url, "/catalog/") && strstr(d.url, "flixpatrol.") && strstr(d.url, ".us.") && strstr(d.url, "genre=None"), "top10 is an add-on catalog url");
+        CHECK(strstr(d.title, "Top 10"), "top10 labelled in def title"); } }
+    for (unsigned k = 0; k < sizeof NOTTEN / sizeof *NOTTEN; k++) { int n = streaming_categories(NOTTEN[k], cats, CATS_MAX), found = 0; for (int j = 0; j < n; j++) if (!strcmp(cats[j].kind, "top10")) found = 1; CHECK(!found, "no top10 for unadvertised provider"); }
+    int pn = streaming_categories("prime-video", cats, CATS_MAX); CHECK(pn > 6 && streaming_category_def("prime-video", &cats[6], &d) && strstr(d.url, "flixpatrol.amazon-prime.us.movie"), "prime token mapping"); }
   if (fails) printf("%d of %d checks failed\n", fails, checks); else printf("all ok (%d checks)\n", checks); return fails != 0;
 }
