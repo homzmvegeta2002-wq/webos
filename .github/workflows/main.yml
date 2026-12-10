@@ -3,6 +3,11 @@ name: Build webOS IPK
 
 on:
   workflow_dispatch:
+    inputs:
+      diagnostic_only:
+        description: "Build the Diagnostic IPK only (skip Release)"
+        type: boolean
+        default: false
   push:
     branches: [main, master, diagnostic/stream-stage-logs]
 
@@ -14,13 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Release
-            sb_extra_cflags: "-Wformat=2"
-            artifact: stremio-origin-ipk-release
-          - name: Diagnostic
-            sb_extra_cflags: "-DSB_DIAG=1 -Wformat=2"
-            artifact: stremio-origin-ipk-diagnostic
+        include: ${{ inputs.diagnostic_only && fromJSON('[{"name":"Diagnostic","sb_extra_cflags":"-DSB_DIAG=1 -Wformat=2","artifact":"stremio-origin-ipk-diagnostic"}]') || fromJSON('[{"name":"Release","sb_extra_cflags":"-Wformat=2","artifact":"stremio-origin-ipk-release"},{"name":"Diagnostic","sb_extra_cflags":"-DSB_DIAG=1 -Wformat=2","artifact":"stremio-origin-ipk-diagnostic"}]') }}
 
     env:
       ORIGIN_BUILD: ${{ github.workspace }}/../origin-build
