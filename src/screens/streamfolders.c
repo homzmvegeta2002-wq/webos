@@ -137,6 +137,7 @@ static int key(int k) {
 static void tick(float dt) {
   (void)dt;
   if (F.open && app_overlay != &screen && SCR == SCR_HOME) app_overlay = &screen; /* back from a title page */
+  if (app_overlay != &screen) return; /* detached behind the title page (or another overlay): state kept, nothing loaded or drawn over it */
   if (F.mode == 0) {
     int vr = vis_rows();
     if (F.row < F.firstRow) F.firstRow = F.row; if (F.row >= F.firstRow + vr) F.firstRow = F.row - vr + 1;
@@ -210,7 +211,7 @@ static void draw_full(void) {
   }
 }
 static void draw(void) {
-  if (!F.open) return;
+  if (!F.open || app_overlay != &screen) return; /* detached (a title page opened over us): the seen-overlay draw must not cover it or register hits over it; tick() reattaches on Home */
   gfx_rrect_v(0, 0, SB_W, SB_H, 0, RGB(8, 8, 10), RGB(14, 13, 20));
   float k = 1 - expf(-(float)(app_now() - F.enterAt) * 6); if (k > 1) k = 1; gfx_opacity_push(k);
   char title[160];

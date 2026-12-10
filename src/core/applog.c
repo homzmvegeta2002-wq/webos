@@ -337,7 +337,7 @@ static char *share_snapshot(void) {
   if (!n) b_add(&b, "(none)\n");
   static const char *const K[][2] = { { "subsLang", "eng" }, { "subsMode", "all" }, { "subtitleSize", "2" }, { "subsPosPct", "8" }, { "subsAssStyle", "styled" }, { "defaultAudioTrack", "orig" }, { "dtsMode", "auto" },
     { "aspectMode", "fit" }, { "autoBest", "false" }, { "bingeWatch", "true" }, { "nextCard", "large" }, { "skipIntro", "auto" }, { "seekStep", "10" }, { "seekPreviews", "true" }, { "showChapters", "true" },
-    { "p2pTcpOnly", "auto" }, { "playFromHome", "false" }, { "homeStyle", "0" }, { "trailerPlace", "bg" }, { "uiLang", "auto" }, { "crashReports", "" } };
+    { "p2pTcpOnly", "auto" }, { "playFromHome", "false" }, { "homeStyle", "1" }, { "trailerPlace", "bg" }, { "uiLang", "auto" }, { "crashReports", "" } };
   b_add(&b, "\n== settings not at their defaults ==\n"); int d = 0;
   for (size_t i = 0; i < sizeof K / sizeof K[0]; i++) { const char *v = store_get(K[i][0], K[i][1]); if (strcmp(v, K[i][1])) { snprintf(l, sizeof l, "%s = %.60s\n", K[i][0], v); b_add(&b, l); d++; } }
   snprintf(l, sizeof l, "torrent server: %s\n", store_get("torrentServer", "")[0] ? "set" : "none"); b_add(&b, l); /* (set or not: never its address) */

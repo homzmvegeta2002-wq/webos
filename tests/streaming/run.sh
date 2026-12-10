@@ -10,6 +10,8 @@ if ! grep -q 'page_poster_act' "$ROOT/src/screens/streamfolders.c" || ! grep -q 
 if ! grep -q 'int dn = PTR.down; PTR.down = 0;' "$ROOT/src/core/app.c"; then echo "FAIL pointer release must clear the press state before the dedupe window eats it"; exit 1; fi
 if ! grep -q 'Hit fired = PTR.act' "$ROOT/src/core/app.c"; then echo "FAIL pointer release must consume (null) the fired act hit"; exit 1; fi
 if ! grep -q 'F.mode = 0; F.row = F.fullRow; F.col = -1;' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL full-category Back must reset the page focus"; exit 1; fi
+if ! grep -q 'app_overlay != &screen) return;' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL detached provider page must not draw/tick over the title page"; exit 1; fi
+if ! grep -q '!F.open || app_overlay != &screen' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL provider page draw must be gated on being the active overlay"; exit 1; fi
 for f in "$ROOT"/assets/streaming/*.png; do [ -s "$f" ] || { echo "FAIL missing bundled logo $f"; exit 1; }; done
 echo "streaming source guards ok"
 cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -O1 -g \
