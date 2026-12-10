@@ -15,6 +15,7 @@ if ! grep -q '!F.open || app_overlay != &screen' "$ROOT/src/screens/streamfolder
 if ! grep -q 'hero_bg' "$ROOT/src/screens/streamfolders.c" || ! grep -q 'F.logoUrl' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL provider page must show its bundled logo and real backdrop hero"; exit 1; fi
 if grep -q 'KAPT_COLLECTION\|streaming_kaptain\|/lists/' "$ROOT/src/core/streaming.c"; then echo "FAIL kaptain community-list integration must not remain"; exit 1; fi
 if ! grep -q 'flixpatrol' "$ROOT/src/core/streaming.c" || ! grep -q 'sb_catalog(&F.cats' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL aiometadata top10 integration missing"; exit 1; fi
+if ! grep -q '0.90f' "$ROOT/src/screens/board.c" || ! grep -q '0.76f' "$ROOT/src/screens/board.c"; then echo "FAIL provider logos must contain-fit into an inset box (corner clipping)"; exit 1; fi
 for f in "$ROOT"/assets/streaming/*.png; do [ -s "$f" ] || { echo "FAIL missing bundled logo $f"; exit 1; }; done
 echo "streaming source guards ok"
 cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -O1 -g \

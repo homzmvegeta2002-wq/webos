@@ -175,10 +175,12 @@ static const char *hero_bg(void) { /* the folder's hero artwork (Nuvio-style): t
 }
 static void draw_hero(void) {
   const char *bg = hero_bg(); if (!bg) return;
-  float asp = 0; GLuint t = img_get(bg, 960, 160, &asp); if (!t || asp <= 0) return; /* still loading: the plain gradient header stands alone */
-  float u0, v0, u1, v1; img_cover_uv(asp, SB_W / HEAD_H, 1, &u0, &v0, &u1, &v1);
-  gfx_opacity_push(0.45f); gfx_image(t, 0, 0, SB_W, HEAD_H, 0, WHITE_A(255), u0, v0, u1, v1); gfx_opacity_pop();
-  gfx_rrect_v(0, 0, SB_W, HEAD_H, 0, RGBA(8, 8, 10, 150), RGBA(14, 13, 20, 255)); /* readable header, blending into the page below */
+  float asp = 0; GLuint t = img_get(bg, 960, 260, &asp); if (!t || asp <= 0) return; /* still loading: the plain gradient header stands alone */
+  float hb = HEAD_H + 130; /* the backdrop bleeds a little behind the first row's heading, fading into the page */
+  float u0, v0, u1, v1; img_cover_uv(asp, SB_W / hb, 1, &u0, &v0, &u1, &v1);
+  gfx_opacity_push(0.45f); gfx_image(t, 0, 0, SB_W, hb, 0, WHITE_A(255), u0, v0, u1, v1); gfx_opacity_pop();
+  gfx_rrect_v(0, 0, SB_W, HEAD_H, 0, RGBA(8, 8, 10, 150), RGBA(14, 13, 20, 140)); /* readable header */
+  gfx_rrect_v(0, HEAD_H, SB_W, hb - HEAD_H, 0, RGBA(14, 13, 20, 140), RGBA(9, 9, 12, 255)); /* fading into the page below */
 }
 static void draw_header(const char *title) {
   /* No fullscreen control: the app window is already fullscreen on webOS, and a poster-size
