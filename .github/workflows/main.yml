@@ -1,6 +1,9 @@
 
 name: Build webOS IPK
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:
@@ -24,6 +27,8 @@ jobs:
     env:
       ORIGIN_BUILD: ${{ github.workspace }}/../origin-build
       ZIG_VERSION: 0.17.0
+      ZIG_SHA256: 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+      SDK_SHA256: 2230a6351e5cce6fcb9d4fdcb4697335f223995401ef969c81744aaeb14c5344
 
     steps:
       # 1. Checkout repository
@@ -49,6 +54,8 @@ jobs:
             -o zig.tar.xz \
             "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
 
+          printf '%s  %s\n' "$ZIG_SHA256" zig.tar.xz | sha256sum -c -
+
           tar -xJf zig.tar.xz
 
           ZIG_BIN="$ORIGIN_BUILD/zig-x86_64-linux-${ZIG_VERSION}/zig"
@@ -69,6 +76,8 @@ jobs:
           curl -fL --retry 3 \
             -o sdk.tar.gz \
             "https://github.com/openlgtv/buildroot-nc4/releases/download/2026.08-webos/arm-webos-linux-gnueabi_sdk-buildroot-x86_64.tar.gz"
+
+          printf '%s  %s\n' "$SDK_SHA256" sdk.tar.gz | sha256sum -c -
 
           tar -xzf sdk.tar.gz
 
@@ -178,12 +187,15 @@ jobs:
           mkdir -p /tmp/ipk-extract "$GITHUB_WORKSPACE/build/webos"
           cd /tmp/ipk-extract
 
-          gh release download \
+          RELEASE_ASSET="tv.stremioorigin.app_1.2.1_arm.ipk"
+          gh release download v1.2.1 \
             -R stremio-origin/webos \
-            -p "*.ipk" \
-            -O release.ipk
+            -p "$RELEASE_ASSET" \
+            -p "$RELEASE_ASSET.sha256"
 
-          ar x release.ipk
+          sha256sum -c "$RELEASE_ASSET.sha256"
+
+          ar x "$RELEASE_ASSET"
 
           DATA_ARCHIVE=$(find . -maxdepth 1 -type f \
             -name "data.tar.*" | head -1)
@@ -213,7 +225,7 @@ jobs:
       # 7. Install ares-cli
       - name: Install ares-cli
         run: |
-          npm install -g @webosose/ares-cli
+          npm install -g @webosose/ares-cli@2.4.0
 
       # 8. Build webOS application
       - name: Build app (webos) - ${{ matrix.name }}
