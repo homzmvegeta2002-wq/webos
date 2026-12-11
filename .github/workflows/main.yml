@@ -108,6 +108,7 @@ jobs:
           set -euo pipefail
           python3 - "$ORIGIN_BUILD/keys.env" <<'PY'
           import os
+          import re
           import sys
 
           path = sys.argv[1]
@@ -118,11 +119,18 @@ jobs:
           if missing:
               raise SystemExit("missing required GitHub Secrets: " + ", ".join(missing))
 
+          def ascii_alnum(c):
+              return (
+                  "a" <= c <= "z"
+                  or "A" <= c <= "Z"
+                  or "0" <= c <= "9"
+              )
+
           def trakt_ok(value):
-              return 32 <= len(value) <= 72 and all(c.isalnum() or c in "-_" for c in value)
+              return 32 <= len(value) <= 72 and all(ascii_alnum(c) or c in "-_" for c in value)
 
           def tmdb_ok(value):
-              return 20 <= len(value) <= 400 and all(c.isalnum() or c in "._-" for c in value)
+              return 20 <= len(value) <= 400 and all(ascii_alnum(c) or c in "._-" for c in value)
 
           invalid = []
           if not tmdb_ok(values["TMDB_API_KEY"]):
@@ -132,13 +140,26 @@ jobs:
           if invalid:
               raise SystemExit("invalid value format for: " + ", ".join(invalid))
 
+          assignment_re = re.compile(r"^\s*(?:export\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=")
+          key_re = re.compile(r"^\s*(?:export\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)")
+
           lines = []
           if os.path.isfile(path):
-              with open(path, encoding="utf-8") as old:
-                  for line in old:
-                      name = line.split("=", 1)[0].strip()
-                      if name not in required:
+              try:
+                  with open(path, encoding="utf-8") as old:
+                      for line in old:
+                          match = assignment_re.match(line)
+                          name = match.group("name") if match else None
+                          if name in required:
+                              continue
+                          if line.strip() and not line.lstrip().startswith("#"):
+                              key_match = key_re.match(line)
+                              key_name = key_match.group("name") if key_match else None
+                              if key_name in required:
+                                  raise SystemExit("malformed assignment for: " + key_name)
                           lines.append(line if line.endswith("\n") else line + "\n")
+              except UnicodeDecodeError:
+                  raise SystemExit("malformed keys file: UTF-8") from None
 
           with open(path, "w", encoding="utf-8") as out:
               for line in lines:
