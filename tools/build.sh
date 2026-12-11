@@ -29,7 +29,20 @@ case "$TARGET" in
     CXX="$ZIG c++ -target arm-linux-gnueabi.2.12 -mcpu=cortex_a9 -mfloat-abi=softfp"
     AR="$ZIG ar"
     TFLAGS="-DSB_WEBOS=1 -D_FILE_OFFSET_BITS=64 -idirafter $SDK/usr/include"   # after the compiler's own libc headers: the SDK's old glibc headers must not mix with them
-    LIBS="$SDK/usr/lib/libSDL2.so $SDK/usr/lib/libGLESv2.so $SDK/usr/lib/libz.so -ldl -lpthread -lm"
+    # Some SDK exports ship GLESv2 only under its versioned name. Prefer the
+    # expected unversioned library, accept a versioned one, and fail clearly.
+    GLES_LIB=""
+    for candidate in "$SDK/usr/lib/libGLESv2.so" "$SDK"/usr/lib/libGLESv2.so.*; do
+      if [ -e "$candidate" ]; then GLES_LIB="$candidate"; break; fi
+    done
+    if [ -z "$GLES_LIB" ]; then
+      GLES_LIB=$(find "$SDK/usr/lib" -maxdepth 1 -name 'libGLESv2.so*' -print -quit 2>/dev/null || true)
+    fi
+    if [ -z "$GLES_LIB" ]; then
+      echo "ERROR: libGLESv2.so not found in $SDK/usr/lib" >&2
+      exit 1
+    fi
+    LIBS="$SDK/usr/lib/libSDL2.so $GLES_LIB $SDK/usr/lib/libz.so -ldl -lpthread -lm"
     PLAT=webos ;;
   *) echo "unknown target $TARGET"; exit 1;;
 esac

@@ -12,10 +12,11 @@ if ! grep -q 'Hit fired = PTR.act' "$ROOT/src/core/app.c"; then echo "FAIL point
 if ! grep -q 'F.mode = 0; F.row = F.fullRow; F.col = -1;' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL full-category Back must reset the page focus"; exit 1; fi
 if ! grep -q 'app_overlay != &screen) return;' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL detached provider page must not draw/tick over the title page"; exit 1; fi
 if ! grep -q '!F.open || app_overlay != &screen' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL provider page draw must be gated on being the active overlay"; exit 1; fi
-if ! grep -q 'hero_bg' "$ROOT/src/screens/streamfolders.c" || ! grep -q 'F.logoUrl' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL provider page must show its bundled logo and real backdrop hero"; exit 1; fi
+if grep -q 'hero_bg\|draw_hero\|F.heroUrl' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL provider page hero backdrop must be removed"; exit 1; fi
+if ! grep -q 'F.logoUrl' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL provider page header must show its bundled logo"; exit 1; fi
 if grep -q 'KAPT_COLLECTION\|streaming_kaptain\|/lists/' "$ROOT/src/core/streaming.c"; then echo "FAIL kaptain community-list integration must not remain"; exit 1; fi
 if ! grep -q 'flixpatrol' "$ROOT/src/core/streaming.c" || ! grep -q 'sb_catalog(&F.cats' "$ROOT/src/screens/streamfolders.c"; then echo "FAIL aiometadata top10 integration missing"; exit 1; fi
-if ! grep -q '0.90f' "$ROOT/src/screens/board.c" || ! grep -q '0.76f' "$ROOT/src/screens/board.c"; then echo "FAIL provider logos must contain-fit into an inset box (corner clipping)"; exit 1; fi
+if ! grep -q '0.92f' "$ROOT/src/screens/board.c"; then echo "FAIL provider logos must contain-fit into an inset box (corner clipping)"; exit 1; fi
 for f in "$ROOT"/assets/streaming/*.png; do [ -s "$f" ] || { echo "FAIL missing bundled logo $f"; exit 1; }; done
 echo "streaming source guards ok"
 cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -O1 -g \

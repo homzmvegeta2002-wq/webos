@@ -168,20 +168,7 @@ static int origin(float *x, float *y) {
   return 1;
 }
 
-static const char *hero_bg(void) { /* the folder's hero artwork (Nuvio-style): the first loaded item's real backdrop, never invented */
-  if (F.mode == 1) { CatState *c = &F.cats[F.fullRow]; return (c->list && c->list->n && c->list->items[0].background[0]) ? c->list->items[0].background : NULL; }
-  for (int i = 0; i < F.ncats; i++) { CatState *c = &F.cats[i]; if (c->list && c->list->n && c->list->items[0].background[0]) return c->list->items[0].background; }
-  return NULL;
-}
-static void draw_hero(void) {
-  const char *bg = hero_bg(); if (!bg) return;
-  float asp = 0; GLuint t = img_get(bg, 960, 260, &asp); if (!t || asp <= 0) return; /* still loading: the plain gradient header stands alone */
-  float hb = HEAD_H + 130; /* the backdrop bleeds a little behind the first row's heading, fading into the page */
-  float u0, v0, u1, v1; img_cover_uv(asp, SB_W / hb, 1, &u0, &v0, &u1, &v1);
-  gfx_opacity_push(0.45f); gfx_image(t, 0, 0, SB_W, hb, 0, WHITE_A(255), u0, v0, u1, v1); gfx_opacity_pop();
-  gfx_rrect_v(0, 0, SB_W, HEAD_H, 0, RGBA(8, 8, 10, 150), RGBA(14, 13, 20, 140)); /* readable header */
-  gfx_rrect_v(0, HEAD_H, SB_W, hb - HEAD_H, 0, RGBA(14, 13, 20, 140), RGBA(9, 9, 12, 255)); /* fading into the page below */
-}
+/* hero backdrop removed: provider page uses a clean solid background */
 static void draw_header(const char *title) {
   /* No fullscreen control: the app window is already fullscreen on webOS, and a poster-size
      toggle dressed as fullscreen would be misleading. Back (arrow and remote) closes the page. */
@@ -232,9 +219,8 @@ static void draw_full(void) {
 }
 static void draw(void) {
   if (!F.open || app_overlay != &screen) return; /* detached (a title page opened over us): the seen-overlay draw must not cover it or register hits over it; tick() reattaches on Home */
-  gfx_rrect_v(0, 0, SB_W, SB_H, 0, RGB(8, 8, 10), RGB(14, 13, 20));
+  gfx_rect(0, 0, SB_W, SB_H, RGB(13, 13, 13)); /* solid near-black page background (#0D0D0D) */
   float k = 1 - expf(-(float)(app_now() - F.enterAt) * 6); if (k > 1) k = 1; gfx_opacity_push(k);
-  draw_hero();
   char title[160];
   if (F.mode == 1) snprintf(title, sizeof title, "%s - %s", F.name, F.cats[F.fullRow].cat.name); else snprintf(title, sizeof title, "%s", F.name);
   draw_header(title);

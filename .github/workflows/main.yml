@@ -99,7 +99,57 @@ jobs:
 
           ls -la "$SYSROOT"
 
-      # 5. Extract required Stremio libraries
+      # 5. Provide built-in TMDB/Trakt credentials to the build
+      - name: Configure build credentials
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          python3 - "$ORIGIN_BUILD/keys.env" <<'PY'
+          import os
+          import sys
+
+          path = sys.argv[1]
+          required = ("TMDB_API_KEY", "TRAKT_CLIENT_ID")
+          values = {name: os.environ.get(name, "") for name in required}
+
+          missing = [name for name in required if not values[name]]
+          if missing:
+              raise SystemExit("missing required GitHub Secrets: " + ", ".join(missing))
+
+          def trakt_ok(value):
+              return 32 <= len(value) <= 72 and all(c.isalnum() or c in "-_" for c in value)
+
+          def tmdb_ok(value):
+              return 20 <= len(value) <= 400 and all(c.isalnum() or c in "._-" for c in value)
+
+          invalid = []
+          if not tmdb_ok(values["TMDB_API_KEY"]):
+              invalid.append("TMDB_API_KEY")
+          if not trakt_ok(values["TRAKT_CLIENT_ID"]):
+              invalid.append("TRAKT_CLIENT_ID")
+          if invalid:
+              raise SystemExit("invalid value format for: " + ", ".join(invalid))
+
+          lines = []
+          if os.path.isfile(path):
+              with open(path, encoding="utf-8") as old:
+                  for line in old:
+                      name = line.split("=", 1)[0].strip()
+                      if name not in required:
+                          lines.append(line if line.endswith("\n") else line + "\n")
+
+          with open(path, "w", encoding="utf-8") as out:
+              for line in lines:
+                  out.write(line)
+              for name in required:
+                  out.write(f"{name}={values[name]}\n")
+          os.chmod(path, 0o600)
+          PY
+          echo "build credentials configured"
+
+      # 6. Extract required Stremio libraries
       - name: Extract libsbengine.so and libsbdts.so
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -139,16 +189,17 @@ jobs:
 
           ls -la "$GITHUB_WORKSPACE/build/webos/"
 
-      # 6. Install ares-cli
+      # 7. Install ares-cli
       - name: Install ares-cli
         run: |
           npm install -g @webosose/ares-cli
 
-      # 7. Build webOS application
+      # 8. Build webOS application
       - name: Build app (webos) - ${{ matrix.name }}
         env:
           ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
           SB_EXTRA_CFLAGS: ${{ matrix.sb_extra_cflags }}
+          SB_RELEASE: ${{ matrix.name == 'Release' && '1' || '' }}
         run: |
           chmod +x tools/build.sh
 
@@ -162,11 +213,12 @@ jobs:
 
           APPID=tv.stremioorigin.app tools/build.sh webos
 
-      # 8. Package IPK
+      # 9. Package IPK
       - name: Package IPK - ${{ matrix.name }}
         env:
           ZIG: ${{ env.ORIGIN_BUILD }}/zig-x86_64-linux-${{ env.ZIG_VERSION }}/zig
           SB_EXTRA_CFLAGS: ${{ matrix.sb_extra_cflags }}
+          SB_RELEASE: ${{ matrix.name == 'Release' && '1' || '' }}
         run: |
           chmod +x tools/package.sh
 
@@ -180,7 +232,7 @@ jobs:
 
           ls -lah dist/
 
-      # 9. Upload IPK artifact
+      # 10. Upload IPK artifact
       - name: Upload IPK artifact - ${{ matrix.name }}
         uses: actions/upload-artifact@v4
         with:

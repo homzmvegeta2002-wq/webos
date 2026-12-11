@@ -1650,7 +1650,7 @@ static void streaming_logos_draw(Board *b, Row *r, int ri, float y, float rowA) 
     gfx_rrect_v(x, fy, cw, ch, 12, SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][0], SB_BRAND_BG[i < SB_STREAMING_SERVICES ? i : 0][1]); /* brand gradient behind the tile */
     const Item *it = &r->items.items[i]; float ta = 0; GLuint t = 0;
     if (it->poster[0]) t = img_get(it->poster, (int)cw, (int)ch, &ta);
-    if (t && ta > 0) { float bw = cw * 0.90f, bh = ch * 0.76f, fw = bw, fh = fw / ta; if (fh > bh) { fh = bh; fw = fh * ta; } /* contain into an inset box: the tightly cropped logo (glyphs at its edges) never reaches the card edges or its rounded corners, never stretched or cropped */
+    if (t && ta > 0) { float bw = cw * 0.92f, bh = ch * 0.92f, fw = bw, fh = fw / ta; if (fh > bh) { fh = bh; fw = fh * ta; } /* contain into an inset box: whole logo never stretched or cropped, with breathing room inside the card corners; at focus the card scales 1.05x so the scaled logo (box*1.05 <= cw) still stays fully inside the card bounds */
       gfx_opacity_push(focused ? 1.0f : 0.94f); gfx_image(t, x + (cw - fw) / 2, fy + (ch - fh) / 2, fw, fh, 0, WHITE_A(255), 0, 0, 1, 1); gfx_opacity_pop(); }
     else text_draw(it->name, x + cw / 2, fy + ch / 2 - text_line_height(34) / 2, 34, 700, WHITE_A(230), 0, cw - 40, ALIGN_CENTER); /* loading/failed: name on the brand gradient, never black-only */
     gfx_ring(x, fy, cw, ch, 12, focused ? 3.0f : 1.0f, focused ? WHITE_A(235) : WHITE_A(26));
